@@ -1,0 +1,224 @@
+"""Custom DSA implementations for TravelRisk: Binary Min-Heap, A*, and LRU Cache."""
+
+import math
+import time
+from typing import Any, Callable
+
+
+class MinHeap:
+    """Array-backed binary min-heap storing (priority, seq, item) tuples."""
+
+    def __init__(self) -> None:
+        self._data: list[tuple[float, int, Any]] = []
+        self._seq = 0
+
+    def __len__(self) -> int:
+        """Return number of items in O(1) time."""
+        return len(self._data)
+
+    def push(self, priority: float, item: Any) -> None:
+        """Insert item with priority. Time complexity: O(log N)."""
+        self._seq += 1
+        self._data.append((priority, self._seq, item))
+        self._sift_up(len(self._data) - 1)
+
+    def pop(self) -> tuple[float, Any]:
+        """Remove and return (priority, item) with smallest priority. Time complexity: O(log N)."""
+        if not self._data:
+            raise IndexError("pop from empty MinHeap")
+        top_priority, _, top_item = self._data[0]
+        last = self._data.pop()
+        if self._data:
+            self._data[0] = last
+            self._sift_down(0)
+        return top_priority, top_item
+
+    def _sift_up(self, idx: int) -> None:
+        while idx > 0:
+            parent = (idx - 1) // 2
+            if self._data[idx] < self._data[parent]:
+                self._data[idx], self._data[parent] = self._data[parent], self._data[idx]
+                idx = parent
+            else:
+                break
+
+    def _sift_down(self, idx: int) -> None:
+        n = len(self._data)
+        while True:
+            left = 2 * idx + 1
+            right = left + 1
+            smallest = idx
+            if left < n and self._data[left] < self._data[smallest]:
+                smallest = left
+            if right < n and self._data[right] < self._data[smallest]:
+                smallest = right
+            if smallest == idx:
+                break
+            self._data[idx], self._data[smallest] = self._data[smallest], self._data[idx]
+            idx = smallest
+
+
+class _LRUNode:
+    """Doubly-linked list node for O(1) LRU Cache promotion and eviction."""
+
+    __slots__ = ("key", "value", "expires_at", "prev", "next")
+
+    def __init__(self, key: Any, value: Any, expires_at: float | None) -> None:
+        self.key = key
+        self.value = value
+        self.expires_at = expires_at
+        self.prev: _LRUNode | None = None
+        self.next: _LRUNode | None = None
+
+
+class LRUCache:
+    """Doubly-linked list + hash map LRU cache with optional per-entry TTL.
+
+    Time complexity: O(1) for get() and put().
+    Space complexity: O(capacity).
+    """
+
+    def __init__(self, capacity: int = 64) -> None:
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self.capacity = capacity
+        self._map: dict[Any, _LRUNode] = {}
+        self._head = _LRUNode(None, None, None)  # most recently used sentinel
+        self._tail = _LRUNode(None, None, None)  # least recently used sentinel
+        self._head.next = self._tail
+        self._tail.prev = self._head
+
+    def __len__(self) -> int:
+        return len(self._map)
+
+    def _unlink(self, node: _LRUNode) -> None:
+        prev_node = node.prev
+        next_node = node.next
+        if prev_node is not None:
+            prev_node.next = next_node
+        if next_node is not None:
+            next_node.prev = prev_node
+
+    def _push_front(self, node: _LRUNode) -> None:
+        first = self._head.next
+        node.prev = self._head
+        node.next = first
+        self._head.next = node
+        if first is not None:
+            first.prev = node
+
+    def get(self, key: Any) -> Any | None:
+        """Fetch cached value in O(1) time; returns None on miss or expiry."""
+        node = self._map.get(key)
+        if node is None:
+            return None
+        if node.expires_at is not None and time.time() >= node.expires_at:
+            self._unlink(node)
+            del self._map[key]
+            return None
+        self._unlink(node)
+        self._push_front(node)
+        return node.value
+
+    def put(self, key: Any, value: Any, ttl_seconds: float | None = None) -> None:
+        """Insert or update cached value in O(1) time, evicting LRU if full."""
+        expires_at = time.time() + ttl_seconds if ttl_seconds is not None else None
+        existing = self._map.get(key)
+        if existing is not None:
+            existing.value = value
+            existing.expires_at = expires_at
+            self._unlink(existing)
+            self._push_front(existing)
+            return
+
+        if len(self._map) >= self.capacity:
+            lru = self._tail.prev
+            if lru is not None and lru is not self._head:
+                self._unlink(lru)
+                self._map.pop(lru.key, None)
+
+        node = _LRUNode(key, value, expires_at)
+        self._map[key] = node
+        self._push_front(node)
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in meters between two WGS84 points. Time: O(1)."""
+    r = 6_371_000.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def nearest_node(graph: Any, lat: float, lon: float) -> Any:
+    """Find the closest graph vertex by Haversine distance. Time complexity: O(V)."""
+    if len(graph.nodes) == 0:
+        raise ValueError("Road graph has no nodes")
+    return min(
+        graph.nodes,
+        key=lambda node_id: haversine_m(lat, lon, graph.nodes[node_id]["y"], graph.nodes[node_id]["x"]),
+    )
+
+
+def astar_route(
+    graph: Any,
+    start: Any,
+    goal: Any,
+    edge_weight: Callable[[Any, Any, dict[str, Any]], float],
+) -> tuple[list[Any], float, int]:
+    """Find minimum-cost path using A* backed by our own MinHeap.
+
+    Heuristic: straight-line Haversine distance to goal (admissible whenever
+    edge_weight >= edge length in meters).
+    Time complexity: O((V + E) log V) where V = nodes, E = directed edges.
+    Space complexity: O(V).
+    Returns: (node_path, total_cost, nodes_explored).
+    """
+    if start == goal:
+        return [start], 0.0, 1
+
+    goal_data = graph.nodes[goal]
+    goal_lat = goal_data["y"]
+    goal_lon = goal_data["x"]
+
+    def heuristic(node_id: Any) -> float:
+        nd = graph.nodes[node_id]
+        return haversine_m(nd["y"], nd["x"], goal_lat, goal_lon)
+
+    open_heap = MinHeap()
+    open_heap.push(heuristic(start), start)
+    g_score: dict[Any, float] = {start: 0.0}
+    came_from: dict[Any, Any] = {}
+    closed: set[Any] = set()
+    explored = 0
+
+    while len(open_heap) > 0:
+        _, current = open_heap.pop()
+        if current in closed:
+            continue
+        closed.add(current)
+        explored += 1
+
+        if current == goal:
+            path = [current]
+            while current in came_from:
+                current = came_from[current]
+                path.append(current)
+            path.reverse()
+            return path, g_score[goal], explored
+
+        current_g = g_score[current]
+        # NetworkX MultiDiGraph stores graph[u][v][key] -> attr dict
+        for neighbor, edge_dict in graph[current].items():
+            if neighbor in closed:
+                continue
+            best_w = min(edge_weight(current, neighbor, attrs) for attrs in edge_dict.values())
+            tentative_g = current_g + best_w
+            if tentative_g < g_score.get(neighbor, float("inf")):
+                came_from[neighbor] = current
+                g_score[neighbor] = tentative_g
+                open_heap.push(tentative_g + heuristic(neighbor), neighbor)
+
+    raise ValueError("No path found between start and destination on road graph")

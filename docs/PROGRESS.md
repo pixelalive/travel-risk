@@ -8,36 +8,19 @@
 - Email-send failures no longer crash registration (printed to terminal instead)
 - Frontend: landing page, navbar (changes with login state), signup, verify, login, protected dashboard, route guards
 - Backend `GET /api/conditions` (async httpx + `asyncio.gather`, 10-min dict cache) works, confirmed by the user
+- Feature 1 complete and confirmed in browser: `Current conditions` card on `/dashboard`, `BASE_DIR`-anchored `.env`/`app.db` in `backend/main.py`, and updated docs (pushed as `85f4e713`)
+- Feature 2 code written: `RouteMap` Leaflet card on `/dashboard` (`Pick start`, `Pick destination`, `Clear`, Pakistan cities: Lahore, Islamabad, Karachi, Peshawar, Multan)
+- Features 3–6 code written and unit-tested:
+  - `osmnx 2.2.0` + `networkx 3.7` installed in `venv` and frozen into `backend/requirements.txt`
+  - Custom DSA in `backend/dsa.py`: `MinHeap` (`O(log N)` push/pop), `LRUCache` (`O(1)` doubly-linked list + dict get/put with TTL), `nearest_node` (`O(V)`), and `astar_route` (`O((V + E) log V)` time, `O(V)` space)
+  - `GET /api/route`: fetches local OSM road graph (capped at 12 km span, cached in `LRUCache(12)`), compares `astar_route` vs `networkx.astar_path` (`distances_match`, timing, nodes explored), and computes both `shortest` and exposure-weighted `healthiest` routes using live Open-Meteo/CAMS AQI + weather + OSM road type (`ROAD_EXPOSURE`)
+  - `saved_routes` table + `idx_saved_routes_user` index + `/api/routes` (`GET`, `POST`, `DELETE`) and Saved Routes UI on `/dashboard`
 - Auth tested with fake emails only. Real-email test postponed.
 
-## Active Troubleshooting (CRITICAL)
-**Symptom:** After updating `frontend/src/App.jsx` and `frontend/src/index.css` with the new `Conditions` card, the browser did not show it on `/dashboard` ("updated frontend isn't showing up"). The user also hit `ModuleNotFoundError: No module named 'bcrypt'` when starting the backend.
-
-**Files:** `frontend/src/App.jsx` (`Conditions` at line 343, `Dashboard` at line 433, `<Conditions />` at line 450), `frontend/src/index.css`, `backend/main.py` (`/api/conditions`, `BASE_DIR`).
-
-**Verified in codebase:**
-- `frontend/src/App.jsx` line 1 is `import { createContext, useContext, useEffect, useState } from "react";` (no missing React imports).
-- `grep -n` shows `function Conditions`, `function Dashboard`, and `<Conditions />` exactly once each.
-- `grep -c "aqi-badge" frontend/src/index.css` returns `1` (all `.wide`, `.cond-*`, `.aqi-*`, `.source` styles exist).
-- `frontend/src/main.jsx` imports `./index.css` and `App` from `./App.jsx`.
-- `npm run lint` (`oxlint`) passes with 0 errors (3 warnings); `npm run build` (`vite build`) passes (23 modules).
-- `curl -s http://localhost:5173/src/App.jsx | grep -c "Current conditions"` previously returned 1.
-- `backend/main.py` `/api/hello`, auth registration/login checks, and `/api/conditions` (mocked Open-Meteo in `TestClient`) pass when run with `travel-risk/venv` Python 3.12.
-- **Root cause & fix applied:**
-  1. When the backend is not running (e.g. `uvicorn` failed on `import bcrypt` under system Python 3.14 instead of `venv`), `AuthProvider` (`App.jsx`) fails `GET /api/me`, removes `localStorage.token`, sets `user` to `null`, and `<Protected>` redirects `/dashboard` to `/login` so `<Conditions />` is never reached.
-  2. In `backend/main.py`, `load_dotenv()` and `sqlite3.connect("app.db")` used CWD-relative paths, so starting `uvicorn backend.main:app` from `travel-risk/` instead of `travel-risk/backend/` silently opened an empty `travel-risk/app.db` (0 users) and skipped `backend/.env`, causing `401` on `/api/me` and `/api/login`. Fixed by anchoring both to `BASE_DIR = Path(__file__).resolve().parent`.
-
-**Still to check on your machine (live host & browser):**
-- Ensure backend is running from `travel-risk/venv` (`source venv/bin/activate` first, or `./venv/bin/uvicorn`).
-- Check `ss -ltnp | grep -E ':517[0-9]'` on the host to ensure no second stray Vite server is running.
-- Open `http://localhost:5173/dashboard` in a private browser window after logging in (note: `localhost:5173` and `127.0.0.1:5173` have separate `localStorage` tokens), and check F12 Console + Network (`conditions?lat=...`).
-
-**Note:** the `!` in the Starship prompt only means uncommitted Git changes. It is not an error.
+## Active Troubleshooting
+None right now. Features 2–6 pass `oxlint` (0 errors), `vite build` (65 modules), and mocked backend `TestClient` tests; ready for live browser verification on `/dashboard`.
 
 ## Next steps
-1. Verify `/dashboard` renders the `Current conditions` card in the browser, then `git status` -> `git add .` -> commit -> `git push` (Day 2 auth/dashboard/login work `7a08674b` is already pushed on `origin/main`; Feature 1 `/api/conditions` + `Conditions` card + `AGENTS.md` + `docs/` are uncommitted, with `frontend/src/App.jsx` currently partially staged).
-2. Feature 2: Leaflet map on the dashboard, click start and destination.
-3. Feature 3: OSMnx + NetworkX road graph (small area) and a basic route.
-4. Feature 4: own A* with a binary heap; record time complexity.
-5. Later: exposure-weighted routes, own LRU cache, saved routes, Docker, deploy.
+1. Verify Features 2–6 on `/dashboard` in the browser (pick start & destination in Lahore, click **Find routes**, compare Shortest vs Healthiest & DSA stats, save/load/delete a route), then `git status` -> `git add .` -> commit -> `git push`.
+2. Stretch / later: crowd hazard reports, LLM chat agent + MCP tools, Docker/Podman Compose, deployment, rate limiting, test suite + README + architecture diagram.
 6. Whenever the user chooses: test real email OTP (plus-addressing like `name+t1@gmail.com` reaches one inbox).

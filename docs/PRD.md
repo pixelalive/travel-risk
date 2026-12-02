@@ -16,12 +16,12 @@ Authentication, signup, email OTP, login, dashboard page. (Deadline was 2pm on 2
 | Signup, email OTP verify, resend OTP, login, JWT auth, protected dashboard | Done. Tested with FAKE emails only. Real-email test postponed by the user. |
 | Landing page, navbar, polished auth pages | Done |
 | Weather + air quality endpoint `GET /api/conditions` | Done. Backend works. |
-| "Current conditions" card on dashboard | Code written, NOT showing in the browser (see `PROGRESS.md`) |
-| Map UI (Leaflet): click start and destination | Not started |
-| Road graph + basic routing (OSMnx + NetworkX, one small area) | Not started |
-| Own A* with a binary heap, compared to the library | Not started |
-| Exposure-weighted routes (cost = distance x risk from air/weather) | Not started |
-| Caching (own LRU), saved routes per user, DB indexes | Not started (simple dict cache exists) |
+| "Current conditions" card on dashboard | Done (verified in browser) |
+| Map UI (Leaflet): click start and destination | Code written (`RouteMap` on `/dashboard`, Pakistan cities), pending browser verification |
+| Road graph + basic routing (OSMnx + NetworkX, one small area) | Code written (`GET /api/route`, max 12 km span), pending live browser verification |
+| Own A* with a binary heap, compared to the library | Code written (`backend/dsa.py`: `MinHeap`, `astar_route` vs `nx.astar_path`), unit-tested |
+| Exposure-weighted routes (cost = distance x risk from air/weather) | Code written (`healthiest` vs `shortest` in `GET /api/route`), unit-tested |
+| Caching (own LRU), saved routes per user, DB indexes | Code written (`LRUCache` + `saved_routes` + `idx_saved_routes_user`), unit-tested |
 | Crowd hazard reports | Not started (stretch) |
 | LLM chat agent + MCP tools | Not started (stretch, built last) |
 | Docker Compose, deployment, rate limiting | Not started |

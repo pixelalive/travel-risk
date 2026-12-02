@@ -19,13 +19,14 @@
 | Validation | pydantic with `EmailStr` (`pydantic[email]`) |
 | Email | stdlib `smtplib` over Gmail SMTP_SSL port 465 with an app password |
 | Database | SQLite via stdlib `sqlite3` (file `app.db`), raw parameterized SQL |
-| Planned, not installed | osmnx, networkx (routing); sqlalchemy/psycopg2 only if Postgres is adopted; anthropic + mcp (agent) |
+| Routing & DSA | `osmnx` 2.2.0, `networkx` 3.7, plus custom `MinHeap`, `LRUCache`, `astar_route`, `nearest_node` in `backend/dsa.py` |
+| Planned, not installed | sqlalchemy/psycopg2 only if Postgres is adopted; anthropic + mcp (agent) |
 
 `backend/requirements.txt` was created with `pip freeze` and matches the current venv (includes `bcrypt==5.0.0`, `PyJWT==2.15.1`, `email-validator==2.3.0`, and `httpx==0.28.1`).
 
 ## Frontend (`frontend/`)
 - React 19.3.1 + Vite 8.3.8 (`package.json` specifies `^19.3.1` and `^8.3.6`; `create-vite`). Linter chosen: Oxlint 1.93.0.
-- react-router-dom 7.18.5, leaflet 1.9.4 + react-leaflet 5.0.0 (installed, NOT used yet)
+- react-router-dom 7.18.5, leaflet 1.9.4 + react-leaflet 5.0.0 (used in `RouteMap` on `/dashboard`)
 - Plain CSS in `src/index.css` (CSS variables). No Tailwind or UI framework.
 - Token stored in `localStorage` key `token`. API base `http://127.0.0.1:8000/api`.
 
@@ -35,7 +36,8 @@ travel-risk/
   AGENTS.md
   docs/                  (PRD, TECH_STACK, SCHEMA, PROGRESS, DECISIONS)
   backend/
-    main.py              (ALL endpoints, db, auth, conditions)
+    main.py              (ALL endpoints, db, auth, conditions, route, saved_routes)
+    dsa.py               (MinHeap, LRUCache, astar_route, nearest_node, haversine_m)
     .env                 (secrets, gitignored)
     app.db               (SQLite, gitignored)
     requirements.txt
