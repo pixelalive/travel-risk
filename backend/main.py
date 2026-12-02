@@ -4,18 +4,22 @@ import secrets
 import smtplib
 import sqlite3
 import time
+import asyncio
+import httpx
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from pathlib import Path
 
 import bcrypt
 import jwt
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
 SMTP_USER = os.getenv("SMTP_USER")
 SMTP_PASS = os.getenv("SMTP_PASS")
@@ -30,7 +34,7 @@ app.add_middleware(
 
 
 def db():
-    conn = sqlite3.connect("app.db")
+    conn = sqlite3.connect(BASE_DIR / "app.db")
     conn.row_factory = sqlite3.Row
     conn.execute(
         """CREATE TABLE IF NOT EXISTS users(
@@ -192,3 +196,96 @@ def login(d: LoginIn):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return user
+
+    # ---------- Weather and air quality ----------
+WMO = {
+    0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
+    45: "Fog", 48: "Freezing fog",
+    51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle",
+    61: "Light rain", 63: "Rain", 65: "Heavy rain",
+    71: "Light snow", 73: "Snow", 75: "Heavy snow",
+    80: "Rain showers", 81: "Rain showers", 82: "Violent rain showers",
+    95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Thunderstorm with hail",
+}
+
+WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+CACHE_SECONDS = 600
+_cache = {}  # (lat, lon) -> (time saved, result)
+
+
+def aqi_category(aqi):
+    if aqi is None:
+        return "Unknown"
+    if aqi <= 50:
+        return "Good"
+    if aqi <= 100:
+        return "Moderate"
+    if aqi <= 150:
+        return "Unhealthy for sensitive groups"
+    if aqi <= 200:
+        return "Unhealthy"
+    if aqi <= 300:
+        return "Very unhealthy"
+    return "Hazardous"
+
+
+@app.get("/api/conditions")
+async def conditions(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+):
+    key = (round(lat, 2), round(lon, 2))
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+
+    weather_params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
+        "timezone": "auto",
+    }
+    air_params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": "us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide",
+        "timezone": "auto",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            w_res, a_res = await asyncio.gather(
+                client.get(WEATHER_URL, params=weather_params),
+                client.get(AIR_URL, params=air_params),
+            )
+        w_res.raise_for_status()
+        a_res.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(502, "Weather service is unavailable right now")
+
+    w = w_res.json().get("current", {})
+    a = a_res.json().get("current", {})
+    result = {
+        "lat": lat,
+        "lon": lon,
+        "time": w.get("time"),
+        "weather": {
+            "temperature_c": w.get("temperature_2m"),
+            "feels_like_c": w.get("apparent_temperature"),
+            "humidity_pct": w.get("relative_humidity_2m"),
+            "precipitation_mm": w.get("precipitation"),
+            "wind_kmh": w.get("wind_speed_10m"),
+            "description": WMO.get(w.get("weather_code"), "Unknown conditions"),
+        },
+        "air": {
+            "us_aqi": a.get("us_aqi"),
+            "category": aqi_category(a.get("us_aqi")),
+            "pm2_5": a.get("pm2_5"),
+            "pm10": a.get("pm10"),
+            "ozone": a.get("ozone"),
+            "no2": a.get("nitrogen_dioxide"),
+        },
+        "source": "Open-Meteo, CAMS",
+    }
+    _cache[key] = (time.time(), result)
+    return result

@@ -321,6 +321,115 @@ function Login() {
   );
 }
 
+const PLACES = [
+  { name: "Lahore", lat: 31.5204, lon: 74.3587 },
+  { name: "Islamabad", lat: 33.6844, lon: 73.0479 },
+  { name: "Karachi", lat: 24.8607, lon: 67.0011 },
+  { name: "Copenhagen", lat: 55.6761, lon: 12.5683 },
+];
+
+function aqiClass(category) {
+  if (category === "Good") return "aqi-good";
+  if (category === "Moderate") return "aqi-moderate";
+  if (category === "Unhealthy for sensitive groups") return "aqi-sensitive";
+  if (category === "Unhealthy") return "aqi-unhealthy";
+  if (category === "Very unhealthy") return "aqi-very";
+  if (category === "Hazardous") return "aqi-hazard";
+  return "aqi-unknown";
+}
+
+const fmt = (v, unit = "") => (v === null || v === undefined ? "n/a" : `${v}${unit}`);
+
+function Conditions() {
+  const [place, setPlace] = useState(PLACES[0]);
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = async (p) => {
+    setLoading(true);
+    setErr("");
+    try {
+      setData(await api(`/conditions?lat=${p.lat}&lon=${p.lon}`));
+    } catch (x) {
+      setErr(x.message);
+      setData(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(place); }, [place]);
+
+  const useMyLocation = () => {
+    if (!navigator.geolocation) {
+      setErr("Location is not supported in this browser");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setPlace({ name: "My location", lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => setErr("Could not get your location")
+    );
+  };
+
+  const onSelect = (e) => {
+    const p = PLACES.find((x) => x.name === e.target.value);
+    if (p) setPlace(p);
+  };
+
+  return (
+    <div className="card wide">
+      <div className="cond-head">
+        <h3>Current conditions: {place.name}</h3>
+        <div className="cond-controls">
+          <select
+            className="select"
+            value={PLACES.some((x) => x.name === place.name) ? place.name : ""}
+            onChange={onSelect}
+          >
+            {!PLACES.some((x) => x.name === place.name) && <option value="">My location</option>}
+            {PLACES.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+          </select>
+          <button className="btn btn-outline" onClick={useMyLocation}>Use my location</button>
+          <button className="btn btn-ghost" onClick={() => load(place)}>Refresh</button>
+        </div>
+      </div>
+
+      {err && <div className="alert alert-error">{err}</div>}
+      {loading && <p className="muted">Loading conditions...</p>}
+
+      {data && !loading && (
+        <div className="cond-grid">
+          <div className="cond-box">
+            <div className="cond-title">Weather</div>
+            <div className="big">{fmt(data.weather.temperature_c, "°C")}</div>
+            <p className="muted">{data.weather.description}</p>
+            <div className="mini">
+              <div><span>Feels like</span>{fmt(data.weather.feels_like_c, "°C")}</div>
+              <div><span>Humidity</span>{fmt(data.weather.humidity_pct, "%")}</div>
+              <div><span>Wind</span>{fmt(data.weather.wind_kmh, " km/h")}</div>
+              <div><span>Rain</span>{fmt(data.weather.precipitation_mm, " mm")}</div>
+            </div>
+          </div>
+
+          <div className="cond-box">
+            <div className="cond-title">Air quality (US AQI)</div>
+            <div className="big">{fmt(data.air.us_aqi)}</div>
+            <span className={`aqi-badge ${aqiClass(data.air.category)}`}>{data.air.category}</span>
+            <div className="mini">
+              <div><span>PM2.5</span>{fmt(data.air.pm2_5, " µg/m³")}</div>
+              <div><span>PM10</span>{fmt(data.air.pm10, " µg/m³")}</div>
+              <div><span>Ozone</span>{fmt(data.air.ozone, " µg/m³")}</div>
+              <div><span>NO₂</span>{fmt(data.air.no2, " µg/m³")}</div>
+            </div>
+          </div>
+        </div>
+      )}
+      <p className="source">Data: {data ? data.source : "Open-Meteo, CAMS"} · updated every 10 minutes</p>
+    </div>
+  );
+}
+
 function Dashboard() {
   const { user } = useAuth();
   const hour = new Date().getHours();
@@ -338,6 +447,8 @@ function Dashboard() {
       </div>
 
       <div className="grid">
+        <Conditions />
+
         <div className="card">
           <h3>Account details</h3>
           <dl className="details">
@@ -361,12 +472,6 @@ function Dashboard() {
           <span className="badge badge-soon">Coming soon</span>
           <div className="stat-value">Route planner</div>
           <p>Compare routes by air quality and weather exposure.</p>
-        </div>
-
-        <div className="card stat">
-          <span className="badge badge-soon">Coming soon</span>
-          <div className="stat-value">Live conditions</div>
-          <p>Current weather and air quality for your area.</p>
         </div>
       </div>
     </div>
