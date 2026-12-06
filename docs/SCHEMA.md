@@ -10,8 +10,16 @@ Table `users` (created in `db()` via `CREATE TABLE IF NOT EXISTS`):
 | email | TEXT UNIQUE NOT NULL | stored lowercase |
 | password_hash | TEXT NOT NULL | bcrypt |
 | verified | INTEGER DEFAULT 0 | 1 after OTP verified |
-| otp_hash | TEXT | sha256 of the 6-digit code; NULL after use |
+| otp_hash | TEXT | HMAC-SHA256(JWT_SECRET, "email:code"); NULL after use, after 5 wrong tries, or if the email fails |
 | otp_expires | REAL | Unix time; code valid 10 minutes |
+| otp_attempts | INTEGER NOT NULL DEFAULT 0 | wrong + right tries on the current code (max 5); incremented atomically |
+| otp_sent_at | REAL | Unix time of last code email (60 s resend cooldown) |
+| failed_logins | INTEGER NOT NULL DEFAULT 0 | consecutive wrong passwords; 5 -> lock |
+| locked_until | REAL | Unix time; login refused (429) until then (15 min) |
+| token_version | INTEGER NOT NULL DEFAULT 0 | JWT claim `ver` must match; `/logout` increments it (logs out all devices) |
+| created_at | REAL | Unix time (NULL for users created before 2026-12-07) |
+
+The columns from `otp_attempts` onward are added to older databases automatically by `db()` (`PRAGMA table_info` + `ALTER TABLE ADD COLUMN`).
 
 Table `saved_routes` (created in `db()` via `CREATE TABLE IF NOT EXISTS`, indexed by `idx_saved_routes_user` on `(user_id, created_at DESC)`):
 
@@ -33,33 +41,36 @@ Table `saved_routes` (created in `db()` via `CREATE TABLE IF NOT EXISTS`, indexe
 Planned later: crowd reports. Add indexes on location/time columns when added.
 
 ## Environment variables (`backend/.env`, keys only)
-- `JWT_SECRET` (falls back to an insecure dev default if missing)
+- `JWT_SECRET` (REQUIRED, 32+ characters; the server refuses to start otherwise)
 - `SMTP_USER` (Gmail address)
-- `SMTP_PASS` (Gmail 16-character app password)
-If `SMTP_USER` or `SMTP_PASS` is empty, or sending fails, the OTP is printed to the uvicorn terminal as `[DEV] OTP for <email>: <code>`.
+- `SMTP_PASS` (Gmail 16-character app password; spaces are removed automatically)
+If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are printed to the uvicorn terminal as `[DEV] Email not configured. OTP for <email>: <code>`. If they are set and Gmail fails, the code is NOT printed. The API returns 503 and the code is cleared, so the user retries.
 
 ## Pydantic models (`main.py`)
-- `RegisterIn {name: str, email: EmailStr, password: str}` (password 8 to 72 chars)
+- `RegisterIn {name: str (1-80), email: EmailStr, password: str}` (password: 8+ characters, at most 72 BYTES because of bcrypt, not equal to the email)
 - `VerifyIn {email: EmailStr, otp: str}`
 - `LoginIn {email: EmailStr, password: str}`
 - `EmailIn {email: EmailStr}`
-- `SavedRouteIn {name: str, mode: str, strategy: str, start_lat: float, start_lon: float, dest_lat: float, dest_lon: float, distance_m: float, exposure_score: float}`
+- `SavedRouteIn {name: str (<=200), mode: str, strategy: str, start_lat/dest_lat: float (-90..90), start_lon/dest_lon: float (-180..180), distance_m: float (0..1e6), exposure_score: float (>=0)}`
 
 ## Auth
-JWT (HS256), payload `{sub: "<user id as string>", exp: now + 12h}`. Sent as `Authorization: Bearer <token>`.
+JWT (HS256 only), payload `{sub: "<user id>", ver: token_version, iss: "travelrisk", iat, exp: now + 12h}`. All of exp/iat/sub/iss are required. Sent as `Authorization: Bearer <token>`. A token is rejected if the user is gone, unverified, or `ver` != `users.token_version`.
+
+Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5 code emails per address per hour, 60 s between codes, 5 tries per code, 5 wrong passwords -> 15 min lock. Responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*`.
 
 ## API routes (all under `/api`)
 
 | Method + path | Auth | Request | Success | Errors |
 |---|---|---|---|---|
 | GET `/hello` | no | none | `{message}` | none |
-| POST `/register` | no | RegisterIn | `{message}`, sends OTP | 400 password length, 409 email exists |
-| POST `/verify-otp` | no | VerifyIn | `{token}` | 400 wrong/expired code |
-| POST `/resend-otp` | no | EmailIn | `{message}` (generic) | none |
-| POST `/login` | no | LoginIn | `{token}` | 401 wrong creds, 403 not verified (new OTP issued) |
+| POST `/register` | no | RegisterIn | `{message}`, sends OTP (re-registering an UNVERIFIED email replaces its name/password) | 400 password rules, 409 verified email exists, 429 cooldown/limits, 503 email failed |
+| POST `/verify-otp` | no | VerifyIn | `{token}` | 400 wrong (`N attempts left`)/expired code, 429 too many tries |
+| POST `/resend-otp` | no | EmailIn | `{message}` (generic) | 429 cooldown/limits, 503 email failed |
+| POST `/login` | no | LoginIn | `{token}` | 401 wrong creds, 403 not verified (new OTP issued unless cooldown), 429 locked/IP limit |
+| POST `/logout` | Bearer | none | `{ok: true}`; all of the user's tokens stop working | 401 |
 | GET `/me` | Bearer | none | `{id, name, email}` | 401 |
 | GET `/conditions?lat&lon` | no (public for now) | lat -90..90, lon -180..180 | see below | 422 bad coords, 502 upstream down |
-| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode` | no (public for now) | coords + `mode` (`drive`/`walk`), max 12 km span | `{mode, conditions, shortest, healthiest, dsa}` | 400 bad mode/span, 404 no path, 502 upstream down |
+| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`), max 12 km span | `{mode, conditions, shortest, healthiest, dsa}` (`dsa` includes `healthiest_nodes_explored` and `graph_source`: `prebuilt:<city>` / `cache` / `download`) | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
 | GET `/routes` | Bearer | none | list of saved routes (max 20, newest first) | 401 |
 | POST `/routes` | Bearer | SavedRouteIn | saved route object | 400 invalid mode/strategy, 401 |
 | DELETE `/routes/{route_id}` | Bearer | path `route_id` | `{ok: true}` | 401, 404 not found |
@@ -72,7 +83,7 @@ JWT (HS256), payload `{sub: "<user id as string>", exp: now + 12h}`. Sent as `Au
   source: "Open-Meteo, CAMS" }
 ```
 - US AQI categories: <=50 Good, <=100 Moderate, <=150 Unhealthy for sensitive groups, <=200 Unhealthy, <=300 Very unhealthy, else Hazardous.
-- In-memory cache: custom `LRUCache(capacity=128)` (`O(1)` get/put, keyed `(round(lat,2), round(lon,2))`, TTL 600 s). Road graphs use `LRUCache(capacity=12)` (TTL 1800 s).
+- In-memory cache: custom `LRUCache(capacity=128)` (`O(1)` get/put, keyed `(round(lat,2), round(lon,2))`, TTL 600 s). Road graphs use `LRUCache(capacity=12)` (TTL 1800 s), keyed `(mode, bbox)`, value `(mode, bbox, graph)`; a cached graph whose bbox covers the request is reused. Pre-downloaded city graphs in `backend/graphs/*.pkl` (from `prepare_graphs.py`) are checked first. osmnx raw responses are cached on disk in `backend/cache/` (gitignored).
 - Upstream (no key): `https://api.open-meteo.com/v1/forecast` and `https://air-quality-api.open-meteo.com/v1/air-quality`, both with `current=` fields and `timezone=auto`.
 
 ## CORS

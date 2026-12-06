@@ -1,7 +1,9 @@
-"""Custom DSA implementations for TravelRisk: Binary Min-Heap, A*, and LRU Cache."""
+"""Custom DSA implementations for TravelRisk: Binary Min-Heap, A*, LRU Cache, and a sliding-window rate limiter."""
 
 import math
+import threading
 import time
+from collections import deque
 from typing import Any, Callable
 
 
@@ -141,6 +143,64 @@ class LRUCache:
         self._map[key] = node
         self._push_front(node)
 
+    def values(self) -> list[Any]:
+        """Return live (non-expired) values, most recently used first.
+
+        Does not change recency order. Time complexity: O(capacity).
+        """
+        now = time.time()
+        out = []
+        node = self._head.next
+        while node is not None and node is not self._tail:
+            if node.expires_at is None or now < node.expires_at:
+                out.append(node.value)
+            node = node.next
+        return out
+
+
+class SlidingWindowLimiter:
+    """Allow at most `limit` events per `window` seconds for each key (e.g. an IP).
+
+    Each key maps to a deque (queue) of event timestamps, oldest on the left.
+    hit(): pop timestamps older than the window, then check the queue length.
+    Time complexity: O(1) amortized per hit (each timestamp is pushed once and
+    popped once). Space complexity: O(keys * limit).
+    Thread-safe, because FastAPI runs normal `def` endpoints in a thread pool.
+    """
+
+    def __init__(self, limit: int, window_seconds: float, max_keys: int = 10_000) -> None:
+        if limit <= 0 or window_seconds <= 0:
+            raise ValueError("limit and window_seconds must be positive")
+        self.limit = limit
+        self.window = window_seconds
+        self.max_keys = max_keys
+        self._events: dict[Any, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def hit(self, key: Any) -> float:
+        """Record one event. Returns 0 if allowed, else seconds to wait.
+
+        A refused event is not recorded, so waiting always works.
+        """
+        now = time.time()
+        with self._lock:
+            q = self._events.get(key)
+            if q is None:
+                if len(self._events) >= self.max_keys:
+                    self._prune(now)
+                q = self._events[key] = deque()
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if len(q) >= self.limit:
+                return q[0] + self.window - now
+            q.append(now)
+            return 0.0
+
+    def _prune(self, now: float) -> None:
+        """Drop keys with no recent events. O(keys); runs only when the map is full."""
+        for k in [k for k, q in self._events.items() if not q or q[-1] <= now - self.window]:
+            del self._events[k]
+
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance in meters between two WGS84 points. Time: O(1)."""
@@ -167,11 +227,14 @@ def astar_route(
     start: Any,
     goal: Any,
     edge_weight: Callable[[Any, Any, dict[str, Any]], float],
+    heuristic_scale: float = 1.0,
 ) -> tuple[list[Any], float, int]:
     """Find minimum-cost path using A* backed by our own MinHeap.
 
-    Heuristic: straight-line Haversine distance to goal (admissible whenever
-    edge_weight >= edge length in meters).
+    Heuristic: straight-line Haversine distance to goal, multiplied by
+    heuristic_scale. It stays admissible (never overestimates, so the path is
+    still optimal) as long as every edge_weight >= length * heuristic_scale.
+    A tighter (larger) scale makes A* explore far fewer nodes.
     Time complexity: O((V + E) log V) where V = nodes, E = directed edges.
     Space complexity: O(V).
     Returns: (node_path, total_cost, nodes_explored).
@@ -185,7 +248,7 @@ def astar_route(
 
     def heuristic(node_id: Any) -> float:
         nd = graph.nodes[node_id]
-        return haversine_m(nd["y"], nd["x"], goal_lat, goal_lon)
+        return haversine_m(nd["y"], nd["x"], goal_lat, goal_lon) * heuristic_scale
 
     open_heap = MinHeap()
     open_heap.push(heuristic(start), start)

@@ -13,13 +13,30 @@
 - **Own `MinHeap` A* + `LRUCache` in `backend/dsa.py`**, implementing `MinHeap`, `LRUCache` (doubly-linked list + dict), and `astar_route` ourselves alongside `networkx.astar_path` for comparison, plus exposure-weighted routing (`length * (1 + env_risk * road_factor)`).
 - **Pakistan-focused preset cities (`PLACES`)** (`Lahore`, `Islamabad`, `Karachi`, `Peshawar`, `Multan`) per user request (`Copenhagen` removed).
 
+- **Road graph downloaded as a tight bounding box (2026-12-07)**, not a square around the midpoint. `route_bbox()` pads both points by ~650 m and snaps edges to a ~550 m grid, so nearby requests share one cache key. Any cached graph whose box already covers a new request is reused (`LRUCache.values()` scan, O(capacity)). A per-box `threading.Lock` stops duplicate parallel downloads. Measured on 2026-12-07: a 5.9 km Lahore route went from 21,985 to 5,579 nodes, but the public Overpass server still took 4-5 minutes either way, so data size is not the main bottleneck.
+- **CPU work of `/api/route` runs in a worker thread** (`asyncio.to_thread(compute_routes, ...)`), so A* does not block login or other requests.
+- **Healthiest A* uses a scaled heuristic** `haversine * (1 + env_risk * MIN_ROAD_FACTOR)`. It stays admissible because every exposure edge costs at least that much per metre. Verified against Dijkstra on 200 random pairs.
+- **Dashboard redesigned as a trip planner (2026-12-07)**: map plus side panel, draggable A/B pins (`L.divIcon`, no image assets), plain-language AQI advice, and estimated times. Raw pollutant numbers and A* stats moved into collapsible `<details>` sections, kept for the DSA demo. No new dependencies.
+- **"My location" uses `enableHighAccuracy: true`, `maximumAge: 0`** and shows an accuracy circle. If accuracy is worse than 300 m, the user is told to drag the A pin. Desktop browsers without GPS can only estimate location from Wi-Fi/IP.
+
+- **Pre-downloaded city road graphs (Option A, chosen by the user 2026-12-07).** `backend/prepare_graphs.py` downloads Lahore (bbox `74.20, 31.38, 74.48, 31.64`, drive + walk) once, split into ~25 km² Overpass pieces that osmnx caches in `backend/cache/`, so a failed run resumes. It saves `backend/graphs/lahore_<mode>.pkl` (gitignored). `main.py` loads them in a background thread at startup (FastAPI `lifespan`) and uses them first in `load_road_graph`. Routes elsewhere still fall back to LRU cache, then Overpass download.
+- **pickle (stdlib) for saved graphs** instead of GraphML: much faster to load. Safe only because we create the files ourselves. Never load `.pkl` files from elsewhere.
+- **Not chosen: a runtime Overpass mirror (Option B).** On 2026-12-07 every server tested failed: overpass-api.de (502), kumi.systems and private.coffee (DB error), maps.mail.ru (504), openstreetmap.ru (no answer). `prepare_graphs.py --overpass-url` exists for one-off use only.
+
+- **Auth hardening (2026-12-07), no new dependencies:** required 32+ char `JWT_SECRET`; OTP stored as HMAC-SHA256 keyed with the secret, compared with `hmac.compare_digest`, max 5 attempts (atomic `UPDATE ... WHERE otp_attempts < 5`), 60 s resend cooldown, 5 emails/hour per address; login lockout (5 fails -> 15 min) plus own `SlidingWindowLimiter` per IP (30 / 5 min) on register/login/verify/resend; dummy bcrypt check for unknown emails (same timing); password length checked in BYTES (bcrypt 5 raises above 72 bytes); `token_version` JWT claim plus `POST /api/logout` (logs out all devices); `iss`/`iat` required; security headers; tighter CORS methods/headers.
+- **Unverified sign-ups can be re-registered** (name and password replaced, new code sent). Stops someone from "squatting" another person's email; the inbox owner wins by verifying.
+- **Changed: email failure handling.** Previously the OTP was printed whenever sending failed. Now it is printed only in DEV MODE (no `SMTP_USER`/`SMTP_PASS`). With email configured, a failure returns a clear 503 and never prints the code, because printing it would let anyone with log access verify any account.
+- **Known trade-offs, accepted for now:** `/register` 409 and the login lockout reveal that an email has an account (better UX, small enumeration risk); token in `localStorage` (an httpOnly cookie would resist XSS better but needs CSRF handling); rate limits are in memory, so they reset on restart and do not work across several server processes.
+
+- **Two-tier rate limit on `/api/route` (2026-12-07):** `_route_limiter` caps every request (20 per IP per 5 min, CPU work). `_download_limiter` caps only cache misses that hit the public Overpass server (5 per IP per 15 min), checked inside `load_road_graph` right before `ox.graph_from_bbox`, so pre-built Lahore and cached areas are free. Same in-memory `SlidingWindowLimiter` as auth; resets on restart.
+
 ## Rejected or avoided (do not re-suggest)
 - **Next.js:** adds many new concepts, and SSR is not needed here. React + Vite is simpler.
 - **Python 3.14 (system) for the project:** too new. `osmnx` and its dependencies may lag. Use the 3.12 venv.
 - **Flatpak VSCodium:** its sandbox could not run the venv/Node (invalid interpreter, `TERM=dumb`, broken terminal profile). Switched to native RPM.
 - **Running with the editor play button or `python main.py`:** it used the system Python and failed on `import bcrypt`. Use uvicorn in the venv.
 - **Plain-text OTPs or passwords:** rejected. Store hashes.
-- **Letting an email failure crash registration:** replaced with printing the error and OTP to the terminal.
+- **Letting an email failure crash registration:** replaced with a clean 503 message (and, in DEV MODE only, printing the OTP to the terminal).
 - **Creating the DB table only at server startup:** broke when `app.db` was deleted. Create it in `db()` instead.
 - **Microservices, Kubernetes, queues, sharding:** overkill at this scale.
 - **Swagger-only testing:** the user wanted real pages (landing, login, signup, dashboard).

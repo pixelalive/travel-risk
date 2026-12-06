@@ -3,3 +3,5 @@ node_modules/
 .env
 __pycache__/
 app.db
+backend/cache/
+backend/graphs/

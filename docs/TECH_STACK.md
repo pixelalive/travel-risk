@@ -38,6 +38,9 @@ travel-risk/
   backend/
     main.py              (ALL endpoints, db, auth, conditions, route, saved_routes)
     dsa.py               (MinHeap, LRUCache, astar_route, nearest_node, haversine_m)
+    prepare_graphs.py    (one-time city road-map download -> graphs/)
+    graphs/              (pre-downloaded city graphs *.pkl, gitignored)
+    cache/               (osmnx Overpass response cache, gitignored)
     .env                 (secrets, gitignored)
     app.db               (SQLite, gitignored)
     requirements.txt

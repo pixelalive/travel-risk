@@ -1,10 +1,15 @@
 import asyncio
 import hashlib
+import hmac
+import math
 import os
+import pickle
 import secrets
 import smtplib
 import sqlite3
+import threading
 import time
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -15,33 +20,96 @@ import jwt
 import networkx as nx
 import osmnx as ox
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 try:
-    from backend.dsa import LRUCache, astar_route, haversine_m, nearest_node
+    from backend.dsa import LRUCache, SlidingWindowLimiter, astar_route, haversine_m, nearest_node
 except ImportError:
-    from dsa import LRUCache, astar_route, haversine_m, nearest_node
+    from dsa import LRUCache, SlidingWindowLimiter, astar_route, haversine_m, nearest_node
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
-SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
-SMTP_USER = os.getenv("SMTP_USER")
-SMTP_PASS = os.getenv("SMTP_PASS")
 
-app = FastAPI()
+# A weak or missing secret would let anyone forge login tokens, so refuse to start.
+SECRET = os.getenv("JWT_SECRET", "")
+if len(SECRET) < 32:
+    raise RuntimeError(
+        "JWT_SECRET in backend/.env is missing or shorter than 32 characters. "
+        "Generate one with:  python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    )
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASS = os.getenv("SMTP_PASS", "").replace(" ", "")  # Gmail shows app passwords with spaces
+EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASS)
+
+# ---------- Auth security settings ----------
+TOKEN_HOURS = 12
+JWT_ISSUER = "travelrisk"
+OTP_TTL_SECONDS = 600             # a code works for 10 minutes
+OTP_MAX_ATTEMPTS = 5              # wrong guesses before the code is destroyed
+OTP_RESEND_COOLDOWN = 60          # seconds between two code emails
+LOGIN_MAX_FAILS = 5               # wrong passwords before a temporary lock
+LOGIN_LOCK_SECONDS = 15 * 60
+PASSWORD_MIN_CHARS = 8
+PASSWORD_MAX_BYTES = 72           # bcrypt only accepts 72 bytes (bcrypt 5 raises above that)
+
+_ip_limiter = SlidingWindowLimiter(limit=30, window_seconds=300)      # auth calls per IP per 5 min
+_email_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)   # code emails per address per hour
+# /api/route: every request is CPU work, and a cache miss also downloads from the
+# shared public Overpass server, which can block our IP if we send too much.
+_route_limiter = SlidingWindowLimiter(limit=20, window_seconds=300)     # route requests per IP per 5 min
+_download_limiter = SlidingWindowLimiter(limit=5, window_seconds=900)   # NEW-area downloads per IP per 15 min
+
+# Used so a login for a non-existent email takes as long as a real one
+# (otherwise response time would reveal which emails have accounts).
+_DUMMY_HASH = bcrypt.hashpw(secrets.token_bytes(16), bcrypt.gensalt())
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    if EMAIL_ENABLED:
+        print(f"[EMAIL] Sending verification codes from {SMTP_USER} via Gmail")
+    else:
+        print("[EMAIL] SMTP_USER/SMTP_PASS not set: DEV MODE, codes are printed here instead of emailed")
+    start_prebuilt_loading()  # load pre-downloaded city maps in the background
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")  # browser must not guess file types
+    response.headers.setdefault("X-Frame-Options", "DENY")            # no embedding in other sites (clickjacking)
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")      # never cache tokens/user data
+    return response
+
+
+USER_COLUMNS = {
+    # name: SQL type, added to old databases by db() if missing
+    "otp_attempts": "INTEGER NOT NULL DEFAULT 0",
+    "otp_sent_at": "REAL",
+    "failed_logins": "INTEGER NOT NULL DEFAULT 0",
+    "locked_until": "REAL",
+    "token_version": "INTEGER NOT NULL DEFAULT 0",
+    "created_at": "REAL",
+}
+
+
 def db():
-    conn = sqlite3.connect(BASE_DIR / "app.db")
+    conn = sqlite3.connect(BASE_DIR / "app.db", timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute(
         """CREATE TABLE IF NOT EXISTS users(
@@ -54,6 +122,11 @@ def db():
             otp_expires REAL
         )"""
     )
+    # Small migration: add the security columns to databases made before them.
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    for col, sql_type in USER_COLUMNS.items():
+        if col not in existing:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col} {sql_type}")  # names come from our dict, not users
     conn.execute(
         """CREATE TABLE IF NOT EXISTS saved_routes(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,23 +146,34 @@ def db():
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_saved_routes_user ON saved_routes(user_id, created_at DESC)"
     )
+    conn.commit()
     return conn
 
 
+@contextmanager
+def get_db():
+    """`with get_db() as conn:` always closes the connection, even after an error."""
+    conn = db()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 class RegisterIn(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=80)
     email: EmailStr
-    password: str
+    password: str = Field(max_length=200)
 
 
 class VerifyIn(BaseModel):
     email: EmailStr
-    otp: str
+    otp: str = Field(max_length=12)
 
 
 class LoginIn(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=200)
 
 
 class EmailIn(BaseModel):
@@ -97,47 +181,100 @@ class EmailIn(BaseModel):
 
 
 class SavedRouteIn(BaseModel):
-    name: str
+    name: str = Field(max_length=200)
     mode: str
     strategy: str
-    start_lat: float
-    start_lon: float
-    dest_lat: float
-    dest_lon: float
-    distance_m: float
-    exposure_score: float
+    start_lat: float = Field(ge=-90, le=90)
+    start_lon: float = Field(ge=-180, le=180)
+    dest_lat: float = Field(ge=-90, le=90)
+    dest_lon: float = Field(ge=-180, le=180)
+    distance_m: float = Field(ge=0, le=1_000_000)
+    exposure_score: float = Field(ge=0, le=100_000_000)
 
 
-def send_otp_email(to, code):
-    if not (SMTP_USER and SMTP_PASS):
-        print(f"[DEV] OTP for {to}: {code}")
+# ---------- Auth helpers ----------
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def limit_ip(request: Request) -> None:
+    wait = _ip_limiter.hit(client_ip(request))
+    if wait:
+        raise HTTPException(429, f"Too many requests. Please wait {math.ceil(wait / 60)} minute(s) and try again.")
+
+
+def otp_digest(email: str, code: str) -> str:
+    """HMAC-SHA256 keyed with the server secret. A plain SHA-256 of a 6-digit
+    code could be reversed by trying all 1,000,000 codes if app.db leaked."""
+    return hmac.new(SECRET.encode(), f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def check_password_rules(password: str, email: str) -> None:
+    if len(password) < PASSWORD_MIN_CHARS:
+        raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_CHARS} characters")
+    if len(password.encode()) > PASSWORD_MAX_BYTES:
+        raise HTTPException(400, "Password is too long (max 72 bytes; about 72 English letters)")
+    if not password.strip() or password.lower() == email:
+        raise HTTPException(400, "Please choose a stronger password")
+
+
+def send_otp_email(to: str, code: str) -> None:
+    if not EMAIL_ENABLED:
+        print(f"[DEV] Email not configured. OTP for {to}: {code}")
         return
-    try:
-        msg = EmailMessage()
-        msg["Subject"] = "Your verification code"
-        msg["From"] = SMTP_USER
-        msg["To"] = to
-        msg.set_content(f"Your verification code is {code}. It expires in 10 minutes.")
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
-            s.login(SMTP_USER, SMTP_PASS)
-            s.send_message(msg)
-    except Exception as e:
-        print(f"[EMAIL FAILED] {e}")
-        print(f"[DEV] OTP for {to}: {code}")
+    msg = EmailMessage()
+    msg["Subject"] = "Your TravelRisk verification code"
+    msg["From"] = f"TravelRisk <{SMTP_USER}>"
+    msg["To"] = to
+    msg.set_content(
+        f"Your TravelRisk verification code is: {code}\n\n"
+        f"It expires in {OTP_TTL_SECONDS // 60} minutes.\n"
+        "If you did not try to sign up or log in, you can ignore this email.\n"
+    )
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as s:
+        s.login(SMTP_USER, SMTP_PASS)
+        s.send_message(msg)
 
 
-def issue_otp(conn, email):
+def issue_otp(conn, user) -> None:
+    """Create, store (hashed) and email a new code for this user row.
+
+    Raises 429 if a code was sent less than OTP_RESEND_COOLDOWN seconds ago or
+    this address already got OTP emails too often, and 503 if Gmail fails.
+    """
+    now = time.time()
+    sent_at = user["otp_sent_at"]
+    if sent_at and now - sent_at < OTP_RESEND_COOLDOWN:
+        wait = math.ceil(OTP_RESEND_COOLDOWN - (now - sent_at))
+        raise HTTPException(429, f"Please wait {wait} seconds before requesting another code.")
+    if _email_limiter.hit(user["email"]):
+        raise HTTPException(429, "Too many codes were requested for this email. Please try again in an hour.")
+
     code = f"{secrets.randbelow(1_000_000):06d}"
     conn.execute(
-        "UPDATE users SET otp_hash=?, otp_expires=? WHERE email=?",
-        (hashlib.sha256(code.encode()).hexdigest(), time.time() + 600, email),
+        "UPDATE users SET otp_hash=?, otp_expires=?, otp_attempts=0, otp_sent_at=? WHERE id=?",
+        (otp_digest(user["email"], code), now + OTP_TTL_SECONDS, now, user["id"]),
     )
     conn.commit()
-    send_otp_email(email, code)
+    try:
+        send_otp_email(user["email"], code)
+    except (smtplib.SMTPException, OSError) as e:
+        # Never print the code here: in real-email mode it must only reach the inbox.
+        print(f"[EMAIL FAILED] to {user['email']}: {e!r}")
+        conn.execute("UPDATE users SET otp_hash=NULL, otp_sent_at=NULL WHERE id=?", (user["id"],))
+        conn.commit()
+        raise HTTPException(503, "We couldn't send the verification email right now. Please try again in a minute.")
 
 
-def make_token(uid):
-    payload = {"sub": str(uid), "exp": datetime.now(timezone.utc) + timedelta(hours=12)}
+def make_token(user) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user["id"]),
+        "ver": user["token_version"],  # bumped on logout, which kills older tokens
+        "iss": JWT_ISSUER,
+        "iat": now,
+        "exp": now + timedelta(hours=TOKEN_HOURS),
+    }
     return jwt.encode(payload, SECRET, algorithm="HS256")
 
 
@@ -146,15 +283,23 @@ bearer = HTTPBearer()
 
 def current_user(cred: HTTPAuthorizationCredentials = Depends(bearer)):
     try:
-        uid = int(jwt.decode(cred.credentials, SECRET, algorithms=["HS256"])["sub"])
-    except Exception:
-        raise HTTPException(401, "Invalid or expired token")
-    conn = db()
-    u = conn.execute("SELECT id, name, email FROM users WHERE id=?", (uid,)).fetchone()
-    conn.close()
-    if not u:
-        raise HTTPException(401, "User not found")
-    return dict(u)
+        payload = jwt.decode(
+            cred.credentials,
+            SECRET,
+            algorithms=["HS256"],  # fixed list: never trust the algorithm named in the token
+            issuer=JWT_ISSUER,
+            options={"require": ["exp", "iat", "sub", "iss"]},
+        )
+        uid = int(payload["sub"])
+    except (jwt.InvalidTokenError, ValueError):
+        raise HTTPException(401, "Your session has expired. Please log in again.")
+    with get_db() as conn:
+        u = conn.execute(
+            "SELECT id, name, email, verified, token_version FROM users WHERE id=?", (uid,)
+        ).fetchone()
+    if not u or not u["verified"] or payload.get("ver") != u["token_version"]:
+        raise HTTPException(401, "Your session has expired. Please log in again.")
+    return {"id": u["id"], "name": u["name"], "email": u["email"]}
 
 
 @app.get("/api/hello")
@@ -163,79 +308,146 @@ def hello():
 
 
 @app.post("/api/register")
-def register(d: RegisterIn):
-    if not 8 <= len(d.password) <= 72:
-        raise HTTPException(400, "Password must be 8 to 72 characters")
+def register(d: RegisterIn, request: Request):
+    limit_ip(request)
     email = d.email.lower()
+    name = d.name.strip()
+    if not name:
+        raise HTTPException(400, "Please enter your name")
+    check_password_rules(d.password, email)
     pw = bcrypt.hashpw(d.password.encode(), bcrypt.gensalt()).decode()
-    conn = db()
-    try:
-        conn.execute(
-            "INSERT INTO users(name, email, password_hash) VALUES (?,?,?)",
-            (d.name.strip(), email, pw),
-        )
+
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if u and u["verified"]:
+            raise HTTPException(409, "An account with this email already exists. Please log in.")
+        if u:
+            # Unverified sign-up (maybe someone else typed this email): whoever proves
+            # they own the inbox with the code gets the account, with THIS password.
+            conn.execute("UPDATE users SET name=?, password_hash=? WHERE id=?", (name, pw, u["id"]))
+        else:
+            try:
+                conn.execute(
+                    "INSERT INTO users(name, email, password_hash, created_at) VALUES (?,?,?,?)",
+                    (name, email, pw, time.time()),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "An account with this email already exists. Please log in.")
         conn.commit()
-    except sqlite3.IntegrityError:
-        conn.close()
-        raise HTTPException(409, "Email already registered")
-    issue_otp(conn, email)
-    conn.close()
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        issue_otp(conn, u)
     return {"message": "Verification code sent"}
 
 
 @app.post("/api/verify-otp")
-def verify_otp(d: VerifyIn):
-    conn = db()
-    u = conn.execute("SELECT * FROM users WHERE email=?", (d.email.lower(),)).fetchone()
-    if not u or not u["otp_hash"] or time.time() > u["otp_expires"]:
-        conn.close()
-        raise HTTPException(400, "Code expired or invalid. Request a new one.")
-    if hashlib.sha256(d.otp.strip().encode()).hexdigest() != u["otp_hash"]:
-        conn.close()
-        raise HTTPException(400, "Wrong code")
-    conn.execute("UPDATE users SET verified=1, otp_hash=NULL WHERE id=?", (u["id"],))
-    conn.commit()
-    conn.close()
-    return {"token": make_token(u["id"])}
+def verify_otp(d: VerifyIn, request: Request):
+    limit_ip(request)
+    email = d.email.lower()
+    code = d.otp.strip()
+    if not (len(code) == 6 and code.isdigit()):
+        raise HTTPException(400, "Please enter the 6-digit code from the email")
+
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if not u or u["verified"] or not u["otp_hash"] or time.time() > u["otp_expires"]:
+            raise HTTPException(400, "This code has expired or is invalid. Please request a new one.")
+        # Count the attempt FIRST in one atomic UPDATE, so parallel guesses can't
+        # sneak past the limit.
+        cur = conn.execute(
+            "UPDATE users SET otp_attempts = otp_attempts + 1 WHERE id=? AND otp_attempts < ?",
+            (u["id"], OTP_MAX_ATTEMPTS),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(429, "Too many wrong codes. Please request a new code.")
+
+        if not hmac.compare_digest(otp_digest(email, code), u["otp_hash"]):  # constant-time compare
+            left = OTP_MAX_ATTEMPTS - (u["otp_attempts"] + 1)
+            if left <= 0:
+                conn.execute("UPDATE users SET otp_hash=NULL WHERE id=?", (u["id"],))
+                conn.commit()
+                raise HTTPException(429, "Too many wrong codes. Please request a new code.")
+            raise HTTPException(400, f"Wrong code. {left} attempt{'s' if left != 1 else ''} left.")
+
+        conn.execute(
+            """UPDATE users SET verified=1, otp_hash=NULL, otp_attempts=0,
+                                failed_logins=0, locked_until=NULL WHERE id=?""",
+            (u["id"],),
+        )
+        conn.commit()
+        u = conn.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+    return {"token": make_token(u)}
 
 
 @app.post("/api/resend-otp")
-def resend_otp(d: EmailIn):
+def resend_otp(d: EmailIn, request: Request):
+    limit_ip(request)
     email = d.email.lower()
-    conn = db()
-    u = conn.execute("SELECT verified FROM users WHERE email=?", (email,)).fetchone()
-    if u and not u["verified"]:
-        issue_otp(conn, email)
-    conn.close()
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if u and not u["verified"]:
+            issue_otp(conn, u)
     return {"message": "If the account exists, a new code was sent"}
 
 
 @app.post("/api/login")
-def login(d: LoginIn):
+def login(d: LoginIn, request: Request):
+    limit_ip(request)
     email = d.email.lower()
-    conn = db()
-    u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-    ok = (
-        u is not None
-        and len(d.password) <= 72
-        and bcrypt.checkpw(d.password.encode(), u["password_hash"].encode())
-    )
-    if not ok:
-        conn.close()
-        raise HTTPException(401, "Wrong email or password")
-    if not u["verified"]:
-        issue_otp(conn, email)
-        conn.close()
-        raise HTTPException(403, "Email not verified. We sent a new code.")
-    conn.close()
-    return {"token": make_token(u["id"])}
+    pw = d.password.encode()
+    now = time.time()
+
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if u and u["locked_until"] and now < u["locked_until"]:
+            mins = math.ceil((u["locked_until"] - now) / 60)
+            raise HTTPException(429, f"Too many failed attempts. Please try again in {mins} minute(s).")
+
+        # Always run bcrypt (against a dummy hash if there is no user) so timing is the same.
+        stored = u["password_hash"].encode() if u else _DUMMY_HASH
+        ok = bcrypt.checkpw(pw[:PASSWORD_MAX_BYTES], stored)
+        ok = ok and u is not None and len(pw) <= PASSWORD_MAX_BYTES
+
+        if not ok:
+            if u:
+                fails = u["failed_logins"] + 1
+                if fails >= LOGIN_MAX_FAILS:
+                    conn.execute(
+                        "UPDATE users SET failed_logins=0, locked_until=? WHERE id=?",
+                        (now + LOGIN_LOCK_SECONDS, u["id"]),
+                    )
+                else:
+                    conn.execute("UPDATE users SET failed_logins=? WHERE id=?", (fails, u["id"]))
+                conn.commit()
+            raise HTTPException(401, "Wrong email or password")
+
+        conn.execute("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?", (u["id"],))
+        conn.commit()
+        if not u["verified"]:
+            try:
+                issue_otp(conn, u)
+            except HTTPException as e:
+                if e.status_code != 429:  # a recent code still works, so a cooldown is fine here
+                    raise
+            raise HTTPException(403, "Email not verified. Enter the code we emailed you.")
+    return {"token": make_token(u)}
+
+
+@app.post("/api/logout")
+def logout(user=Depends(current_user)):
+    """Invalidate every token of this user (all devices) by bumping token_version."""
+    with get_db() as conn:
+        conn.execute("UPDATE users SET token_version = token_version + 1 WHERE id=?", (user["id"],))
+        conn.commit()
+    return {"ok": True}
 
 
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return user
 
-    # ---------- Weather and air quality ----------
+
+# ---------- Weather and air quality ----------
 WMO = {
     0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
     45: "Fog", 48: "Freezing fog",
@@ -254,6 +466,35 @@ _conditions_cache = LRUCache(capacity=128)
 _graph_cache = LRUCache(capacity=12)
 
 MAX_SPAN_M = 12_000.0
+GRAPH_BUFFER_DEG = 0.006   # ~650 m of extra roads around the two points (room for detours)
+GRAPH_GRID_DEG = 0.005     # snap box edges to a ~550 m grid so nearby requests share a graph
+GRAPH_CACHE_SECONDS = 1800
+_graph_locks: dict = {}    # one lock per box, so the same box is never downloaded twice at once
+_graph_locks_guard = threading.Lock()
+
+# Whole-city graphs made once by prepare_graphs.py (e.g. graphs/lahore_drive.pkl).
+# Loaded in a background thread at startup so uvicorn starts instantly.
+GRAPH_DIR = BASE_DIR / "graphs"
+_prebuilt: list[dict] = []          # each: {"city", "mode", "bbox", "graph"}
+_prebuilt_ready = threading.Event()
+_prebuilt_started = False
+_prebuilt_guard = threading.Lock()
+
+
+def start_prebuilt_loading() -> None:
+    """Start the background loader once (safe to call many times)."""
+    global _prebuilt_started
+    with _prebuilt_guard:
+        if _prebuilt_started:
+            return
+        _prebuilt_started = True
+    threading.Thread(target=load_prebuilt_graphs, daemon=True).start()
+
+# osmnx keeps raw Overpass answers on disk, so a server restart can reuse them.
+# Anchor the folder to backend/ (it is gitignored) and fail faster than the 180 s default.
+ox.settings.cache_folder = str(BASE_DIR / "cache")
+ox.settings.requests_timeout = 90
+
 ROAD_EXPOSURE = {
     "motorway": 1.6,
     "motorway_link": 1.5,
@@ -272,6 +513,8 @@ ROAD_EXPOSURE = {
     "path": 0.7,
     "cycleway": 0.75,
 }
+# Smallest road factor any edge can get (unknown road types use 1.0).
+MIN_ROAD_FACTOR = min(min(ROAD_EXPOSURE.values()), 1.0)
 
 
 def aqi_category(aqi):
@@ -410,49 +653,97 @@ def path_geometry_and_totals(graph, path: list, env_risk: float) -> tuple[list[l
     return coords, round(total_m, 1), round(total_exposure, 1)
 
 
-def load_road_graph(mid_lat: float, mid_lon: float, radius_m: int, mode: str):
-    key = (round(mid_lat, 2), round(mid_lon, 2), radius_m, mode)
-    cached = _graph_cache.get(key)
-    if cached is not None:
-        return cached, True
-    graph = ox.graph_from_point((mid_lat, mid_lon), dist=radius_m, network_type=mode, simplify=True)
-    _graph_cache.put(key, graph, ttl_seconds=1800)
-    return graph, False
+def route_bbox(start_lat: float, start_lon: float, dest_lat: float, dest_lon: float) -> tuple:
+    """Box (west, south, east, north) around both points plus a small margin.
+
+    Edges are snapped outward to a ~550 m grid, so clicks that are close
+    together produce the SAME box and can reuse the cached graph.
+    A box only as big as the trip is much smaller than the old square around
+    the midpoint, so Overpass returns far less data. Time: O(1).
+    """
+    g, pad = GRAPH_GRID_DEG, GRAPH_BUFFER_DEG
+    west = math.floor((min(start_lon, dest_lon) - pad) / g) * g
+    south = math.floor((min(start_lat, dest_lat) - pad) / g) * g
+    east = math.ceil((max(start_lon, dest_lon) + pad) / g) * g
+    north = math.ceil((max(start_lat, dest_lat) + pad) / g) * g
+    return tuple(round(v, 4) for v in (west, south, east, north))
 
 
-@app.get("/api/route")
-async def plan_route(
-    start_lat: float = Query(..., ge=-90, le=90),
-    start_lon: float = Query(..., ge=-180, le=180),
-    dest_lat: float = Query(..., ge=-90, le=90),
-    dest_lon: float = Query(..., ge=-180, le=180),
-    mode: str = Query("drive"),
-):
-    if mode not in ("drive", "walk"):
-        raise HTTPException(400, "Mode must be 'drive' or 'walk'")
+def bbox_contains(outer: tuple, inner: tuple) -> bool:
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and outer[2] >= inner[2] and outer[3] >= inner[3]
 
-    span_m = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
-    if span_m > MAX_SPAN_M:
-        raise HTTPException(400, f"Points are {span_m / 1000:.1f} km apart; keep routes under 12 km for fast local routing")
 
-    mid_lat = (start_lat + dest_lat) / 2.0
-    mid_lon = (start_lon + dest_lon) / 2.0
-    # Bucket radius to 500m steps so nearby clicks reuse the LRU-cached graph
-    raw_radius = max(1200, int(span_m * 0.65) + 800)
-    radius_m = ((raw_radius + 499) // 500) * 500
+def load_prebuilt_graphs() -> None:
+    """Load every graphs/*.pkl made by prepare_graphs.py. Runs once, in a thread.
 
-    cond_task = fetch_conditions(mid_lat, mid_lon)
-    graph_task = asyncio.to_thread(load_road_graph, mid_lat, mid_lon, radius_m, mode)
+    pickle is only safe for files we created ourselves; never put downloaded
+    .pkl files in backend/graphs/.
+    """
     try:
-        cond, (graph, cache_hit) = await asyncio.gather(cond_task, graph_task)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(502, f"Could not load road network: {e}")
+        for path in sorted(GRAPH_DIR.glob("*.pkl")):
+            t0 = time.perf_counter()
+            try:
+                with open(path, "rb") as f:
+                    item = pickle.load(f)
+                _prebuilt.append(item)
+                print(
+                    f"[GRAPHS] loaded {path.name}: {item['graph'].number_of_nodes():,} nodes "
+                    f"in {time.perf_counter() - t0:.1f} s"
+                )
+            except Exception as e:
+                print(f"[GRAPHS] could not load {path.name}: {e!r}")
+    finally:
+        _prebuilt_ready.set()
 
+
+def load_road_graph(bbox: tuple, mode: str, ip: str = "unknown"):
+    """Return (graph, source). Runs in a worker thread.
+
+    1. A pre-downloaded city graph that covers the box: no network at all.
+    2. ANY cached graph of the same mode whose box covers this one:
+       O(capacity) scan of our LRUCache, no download.
+    3. Otherwise download once from Overpass. A per-box lock makes a second
+       identical request wait for the first download instead of starting its own.
+    """
+    start_prebuilt_loading()
+    _prebuilt_ready.wait(timeout=120)  # only waits during the first seconds after startup
+    for item in _prebuilt:
+        if item["mode"] == mode and bbox_contains(item["bbox"], bbox):
+            return item["graph"], f"prebuilt:{item['city']}"
+
+    for cached_mode, cached_bbox, graph in _graph_cache.values():
+        if cached_mode == mode and bbox_contains(cached_bbox, bbox):
+            _graph_cache.get((mode, cached_bbox))  # mark as recently used
+            return graph, "cache"
+
+    key = (mode, bbox)
+    with _graph_locks_guard:
+        lock = _graph_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _graph_cache.get(key)
+        if hit is not None:
+            return hit[2], "cache"
+        # Only real downloads count here; pre-built and cached maps are free.
+        wait = _download_limiter.hit(ip)
+        if wait:
+            raise HTTPException(
+                429,
+                "You've searched many new areas in a short time. Please wait "
+                f"{math.ceil(wait / 60)} minute(s), or plan a route inside Lahore or an area you searched before.",
+            )
+        graph = ox.graph_from_bbox(bbox, network_type=mode, simplify=True)
+        _graph_cache.put(key, (mode, bbox, graph), ttl_seconds=GRAPH_CACHE_SECONDS)
+    return graph, "download"
+
+
+def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: float) -> dict:
+    """CPU-heavy part of /api/route (nearest nodes + three A* runs).
+
+    Runs in a worker thread so it does not freeze other requests
+    (login, conditions, ...) while it works.
+    """
     start_node = nearest_node(graph, start_lat, start_lon)
     dest_node = nearest_node(graph, dest_lat, dest_lon)
-    env_risk = compute_env_risk(cond)
 
     def length_w(_u, _v, attrs):
         return float(attrs.get("length", 1.0))
@@ -461,30 +752,98 @@ async def plan_route(
         length_m = float(attrs.get("length", 1.0))
         return length_m * (1.0 + env_risk * edge_road_factor(attrs))
 
-    try:
-        t0 = time.perf_counter()
-        own_path, own_cost, explored = astar_route(graph, start_node, dest_node, length_w)
-        own_ms = round((time.perf_counter() - t0) * 1000, 2)
+    t0 = time.perf_counter()
+    own_path, _, explored = astar_route(graph, start_node, dest_node, length_w)
+    own_ms = round((time.perf_counter() - t0) * 1000, 2)
 
-        dest_y, dest_x = graph.nodes[dest_node]["y"], graph.nodes[dest_node]["x"]
-        t1 = time.perf_counter()
-        nx_path = nx.astar_path(
-            graph,
-            start_node,
-            dest_node,
-            heuristic=lambda u, _v: haversine_m(graph.nodes[u]["y"], graph.nodes[u]["x"], dest_y, dest_x),
-            weight="length",
-        )
-        nx_ms = round((time.perf_counter() - t1) * 1000, 2)
+    dest_y, dest_x = graph.nodes[dest_node]["y"], graph.nodes[dest_node]["x"]
+    t1 = time.perf_counter()
+    nx_path = nx.astar_path(
+        graph,
+        start_node,
+        dest_node,
+        heuristic=lambda u, _v: haversine_m(graph.nodes[u]["y"], graph.nodes[u]["x"], dest_y, dest_x),
+        weight="length",
+    )
+    nx_ms = round((time.perf_counter() - t1) * 1000, 2)
 
-        health_path, _, _ = astar_route(graph, start_node, dest_node, exposure_w)
-    except (ValueError, nx.NetworkXNoPath):
-        raise HTTPException(404, "No road path found between these points; try picking closer to roads")
+    # Every exposure edge costs at least length * (1 + env_risk * MIN_ROAD_FACTOR),
+    # so scaling the straight-line heuristic by that factor is still admissible
+    # (the route stays optimal) but A* explores fewer nodes.
+    health_scale = 1.0 + env_risk * MIN_ROAD_FACTOR
+    health_path, _, health_explored = astar_route(
+        graph, start_node, dest_node, exposure_w, heuristic_scale=health_scale
+    )
 
     shortest_coords, shortest_m, shortest_exp = path_geometry_and_totals(graph, own_path, env_risk)
     health_coords, health_m, health_exp = path_geometry_and_totals(graph, health_path, env_risk)
     _, nx_m, _ = path_geometry_and_totals(graph, nx_path, env_risk)
 
+    return {
+        "shortest": {"coords": shortest_coords, "distance_m": shortest_m, "exposure_score": shortest_exp},
+        "healthiest": {"coords": health_coords, "distance_m": health_m, "exposure_score": health_exp},
+        "dsa": {
+            "own_astar_ms": own_ms,
+            "nx_astar_ms": nx_ms,
+            "nodes_explored": explored,
+            "healthiest_nodes_explored": health_explored,
+            "distances_match": abs(shortest_m - nx_m) < 1.0,
+            "graph_nodes": graph.number_of_nodes(),
+            "graph_edges": graph.number_of_edges(),
+        },
+    }
+
+
+@app.get("/api/route")
+async def plan_route(
+    request: Request,
+    start_lat: float = Query(..., ge=-90, le=90),
+    start_lon: float = Query(..., ge=-180, le=180),
+    dest_lat: float = Query(..., ge=-90, le=90),
+    dest_lon: float = Query(..., ge=-180, le=180),
+    mode: str = Query("drive"),
+):
+    ip = client_ip(request)
+    wait = _route_limiter.hit(ip)
+    if wait:
+        when = f"{math.ceil(wait)} seconds" if wait <= 90 else f"{math.ceil(wait / 60)} minutes"
+        raise HTTPException(429, f"Too many route searches. Please wait {when} and try again.")
+    if mode not in ("drive", "walk"):
+        raise HTTPException(400, "Mode must be 'drive' or 'walk'")
+
+    span_m = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
+    if span_m > MAX_SPAN_M:
+        raise HTTPException(
+            400,
+            f"Start and destination are {span_m / 1000:.1f} km apart. "
+            f"Please pick points within {MAX_SPAN_M / 1000:.0f} km of each other.",
+        )
+
+    mid_lat = (start_lat + dest_lat) / 2.0
+    mid_lon = (start_lon + dest_lon) / 2.0
+    bbox = route_bbox(start_lat, start_lon, dest_lat, dest_lon)
+
+    try:
+        cond, (graph, graph_source) = await asyncio.gather(
+            fetch_conditions(mid_lat, mid_lon),
+            asyncio.to_thread(load_road_graph, bbox, mode, ip),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[ROUTE] road map download failed for {bbox}: {e!r}")
+        raise HTTPException(502, "Could not download the road map right now. Please try again in a minute.")
+
+    env_risk = compute_env_risk(cond)
+    try:
+        result = await asyncio.to_thread(
+            compute_routes, graph, start_lat, start_lon, dest_lat, dest_lon, env_risk
+        )
+    except (ValueError, nx.NetworkXNoPath):
+        raise HTTPException(404, "No road path found between these points. Try picking points on or near a road.")
+
+    result["dsa"]["graph_source"] = graph_source  # "prebuilt:<city>", "cache" or "download"
+    result["dsa"]["graph_cache_hit"] = graph_source != "download"
     return {
         "mode": mode,
         "conditions": {
@@ -496,25 +855,7 @@ async def plan_route(
             "env_risk": env_risk,
             "source": cond["source"],
         },
-        "shortest": {
-            "coords": shortest_coords,
-            "distance_m": shortest_m,
-            "exposure_score": shortest_exp,
-        },
-        "healthiest": {
-            "coords": health_coords,
-            "distance_m": health_m,
-            "exposure_score": health_exp,
-        },
-        "dsa": {
-            "own_astar_ms": own_ms,
-            "nx_astar_ms": nx_ms,
-            "nodes_explored": explored,
-            "distances_match": abs(shortest_m - nx_m) < 1.0,
-            "graph_nodes": graph.number_of_nodes(),
-            "graph_edges": graph.number_of_edges(),
-            "graph_cache_hit": cache_hit,
-        },
+        **result,
     }
 
 

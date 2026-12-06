@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   BrowserRouter, Routes, Route, Navigate, Link, NavLink,
   useNavigate, useSearchParams,
 } from "react-router-dom";
+import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
-  MapContainer, TileLayer, CircleMarker, Polyline, Tooltip,
+  MapContainer, TileLayer, Marker, Circle, Polyline,
   useMap, useMapEvents,
 } from "react-leaflet";
 
@@ -23,7 +24,16 @@ async function api(path, method = "GET", body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : "Please check your input");
+    let message = "Please check your input";
+    if (typeof data.detail === "string") message = data.detail;
+    // FastAPI validation errors (422) arrive as a list like [{loc: [..., "password"], msg: "..."}]
+    else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
+      const field = data.detail[0].loc?.at(-1);
+      message = `${typeof field === "string" ? `${field[0].toUpperCase()}${field.slice(1)}: ` : ""}${data.detail[0].msg}`;
+    }
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -55,7 +65,9 @@ function AuthProvider({ children }) {
     localStorage.setItem("token", token);
     await loadUser();
   };
-  const signOut = () => {
+  const signOut = async () => {
+    // Tell the server first so this token (and copies on other devices) stops working.
+    try { await api("/logout", "POST"); } catch { /* already expired: nothing to revoke */ }
     localStorage.removeItem("token");
     setUser(null);
   };
@@ -93,10 +105,10 @@ function Navbar() {
           <NavLink to="/" end>Home</NavLink>
           {user ? (
             <>
-              <NavLink to="/dashboard">Dashboard</NavLink>
+              <NavLink to="/dashboard">Plan a trip</NavLink>
               <button
                 className="btn btn-ghost"
-                onClick={() => { signOut(); nav("/"); }}
+                onClick={async () => { await signOut(); nav("/"); }}
               >
                 Log out
               </button>
@@ -207,7 +219,16 @@ function Signup() {
         {err && <div className="alert alert-error">{err}</div>}
         <Field label="Full name" value={f.name} onChange={set("name")} placeholder="Your name" required />
         <Field label="Email" type="email" value={f.email} onChange={set("email")} placeholder="you@example.com" required />
-        <Field label="Password" type="password" value={f.password} onChange={set("password")} placeholder="At least 8 characters" required />
+        <Field
+          label="Password"
+          type="password"
+          value={f.password}
+          onChange={set("password")}
+          placeholder="At least 8 characters"
+          minLength={8}
+          autoComplete="new-password"
+          required
+        />
         <button className="btn btn-primary btn-block" disabled={busy}>
           {busy ? "Creating account..." : "Sign up"}
         </button>
@@ -225,6 +246,14 @@ function Verify() {
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  // A code was just sent when we arrive here, and the server allows one per 60 s.
+  const [cooldown, setCooldown] = useState(60);
+
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const id = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(id);
+  }, [cooldown]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -232,7 +261,7 @@ function Verify() {
     setInfo("");
     setBusy(true);
     try {
-      const d = await api("/verify-otp", "POST", { email, otp });
+      const d = await api("/verify-otp", "POST", { email, otp: otp.trim() });
       await signIn(d.token);
       nav("/dashboard");
     } catch (x) {
@@ -244,9 +273,12 @@ function Verify() {
 
   const resend = async () => {
     setErr("");
+    setInfo("");
     try {
       await api("/resend-otp", "POST", { email });
-      setInfo("A new code has been sent.");
+      setInfo("A new code has been sent. Check your inbox and spam folder.");
+      setOtp("");
+      setCooldown(60);
     } catch (x) {
       setErr(x.message);
     }
@@ -255,8 +287,17 @@ function Verify() {
   return (
     <AuthCard
       title="Verify your email"
-      subtitle={`Enter the 6-digit code we sent to ${email || "your email"}.`}
-      footer={<>Didn't get it? <button type="button" className="link-btn" onClick={resend}>Resend code</button></>}
+      subtitle={`Enter the 6-digit code we sent to ${email || "your email"}. It expires in 10 minutes.`}
+      footer={
+        <>
+          Didn't get it?{" "}
+          {cooldown > 0 ? (
+            <span>Resend in {cooldown}s</span>
+          ) : (
+            <button type="button" className="link-btn" onClick={resend}>Resend code</button>
+          )}
+        </>
+      }
     >
       <form onSubmit={submit}>
         {err && <div className="alert alert-error">{err}</div>}
@@ -266,9 +307,10 @@ function Verify() {
           <input
             className="otp-input"
             value={otp}
-            onChange={(e) => setOtp(e.target.value)}
+            onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
             maxLength={6}
             inputMode="numeric"
+            autoComplete="one-time-code"
             placeholder="000000"
             required
           />
@@ -317,7 +359,7 @@ function Login() {
       <form onSubmit={submit}>
         {err && <div className="alert alert-error">{err}</div>}
         <Field label="Email" type="email" value={f.email} onChange={set("email")} placeholder="you@example.com" required />
-        <Field label="Password" type="password" value={f.password} onChange={set("password")} placeholder="Your password" required />
+        <Field label="Password" type="password" value={f.password} onChange={set("password")} placeholder="Your password" autoComplete="current-password" required />
         <button className="btn btn-primary btn-block" disabled={busy}>
           {busy ? "Logging in..." : "Log in"}
         </button>
@@ -334,105 +376,37 @@ const PLACES = [
   { name: "Multan", lat: 30.1575, lon: 71.5249 },
 ];
 
-function aqiClass(category) {
-  if (category === "Good") return "aqi-good";
-  if (category === "Moderate") return "aqi-moderate";
-  if (category === "Unhealthy for sensitive groups") return "aqi-sensitive";
-  if (category === "Unhealthy") return "aqi-unhealthy";
-  if (category === "Very unhealthy") return "aqi-very";
-  if (category === "Hazardous") return "aqi-hazard";
-  return "aqi-unknown";
-}
+// Must match MAX_SPAN_M in backend/main.py
+const MAX_KM = 12;
+// Rough average speeds, only used for the "about X min" estimate
+const SPEED_KMH = { drive: 25, walk: 4.8 };
+
+const AQI_INFO = {
+  Good: { cls: "aqi-good", advice: "Air is clean. A good time to travel." },
+  Moderate: { cls: "aqi-moderate", advice: "Air is acceptable. Very sensitive people should take it easy." },
+  "Unhealthy for sensitive groups": {
+    cls: "aqi-sensitive",
+    advice: "Children, older people and anyone with asthma should limit time outside.",
+  },
+  Unhealthy: { cls: "aqi-unhealthy", advice: "Everyone may feel effects. Keep car windows closed and wear a mask if walking." },
+  "Very unhealthy": { cls: "aqi-very", advice: "Avoid walking outside. Wear an N95 mask if you must go out." },
+  Hazardous: { cls: "aqi-hazard", advice: "Stay indoors if you can and postpone trips that are not essential." },
+};
+const aqiInfo = (category) => AQI_INFO[category] || { cls: "aqi-unknown", advice: "" };
+
+const GEO_ERRORS = {
+  1: "Location permission is blocked. Click the icon at the left of the address bar, allow location, then try again.",
+  2: "Your device could not work out where you are. Click the map to set your start instead.",
+  3: "Finding your location took too long. Try again, or click the map to set your start.",
+};
 
 const fmt = (v, unit = "") => (v === null || v === undefined ? "n/a" : `${v}${unit}`);
+const fmtKm = (m) => `${(m / 1000).toFixed(1)} km`;
+const fmtMeters = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
 
-function Conditions({ place, setPlace }) {
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  const load = async (p) => {
-    setLoading(true);
-    setErr("");
-    try {
-      setData(await api(`/conditions?lat=${p.lat}&lon=${p.lon}`));
-    } catch (x) {
-      setErr(x.message);
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { load(place); }, [place]);
-
-  const useMyLocation = () => {
-    if (!navigator.geolocation) {
-      setErr("Location is not supported in this browser");
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => setPlace({ name: "My location", lat: pos.coords.latitude, lon: pos.coords.longitude }),
-      () => setErr("Could not get your location")
-    );
-  };
-
-  const onSelect = (e) => {
-    const p = PLACES.find((x) => x.name === e.target.value);
-    if (p) setPlace(p);
-  };
-
-  return (
-    <div className="card wide">
-      <div className="cond-head">
-        <h3>Current conditions: {place.name}</h3>
-        <div className="cond-controls">
-          <select
-            className="select"
-            value={PLACES.some((x) => x.name === place.name) ? place.name : ""}
-            onChange={onSelect}
-          >
-            {!PLACES.some((x) => x.name === place.name) && <option value="">My location</option>}
-            {PLACES.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-          </select>
-          <button className="btn btn-outline" onClick={useMyLocation}>Use my location</button>
-          <button className="btn btn-ghost" onClick={() => load(place)}>Refresh</button>
-        </div>
-      </div>
-
-      {err && <div className="alert alert-error">{err}</div>}
-      {loading && <p className="muted">Loading conditions...</p>}
-
-      {data && !loading && (
-        <div className="cond-grid">
-          <div className="cond-box">
-            <div className="cond-title">Weather</div>
-            <div className="big">{fmt(data.weather.temperature_c, "°C")}</div>
-            <p className="muted">{data.weather.description}</p>
-            <div className="mini">
-              <div><span>Feels like</span>{fmt(data.weather.feels_like_c, "°C")}</div>
-              <div><span>Humidity</span>{fmt(data.weather.humidity_pct, "%")}</div>
-              <div><span>Wind</span>{fmt(data.weather.wind_kmh, " km/h")}</div>
-              <div><span>Rain</span>{fmt(data.weather.precipitation_mm, " mm")}</div>
-            </div>
-          </div>
-
-          <div className="cond-box">
-            <div className="cond-title">Air quality (US AQI)</div>
-            <div className="big">{fmt(data.air.us_aqi)}</div>
-            <span className={`aqi-badge ${aqiClass(data.air.category)}`}>{data.air.category}</span>
-            <div className="mini">
-              <div><span>PM2.5</span>{fmt(data.air.pm2_5, " µg/m³")}</div>
-              <div><span>PM10</span>{fmt(data.air.pm10, " µg/m³")}</div>
-              <div><span>Ozone</span>{fmt(data.air.ozone, " µg/m³")}</div>
-              <div><span>NO₂</span>{fmt(data.air.no2, " µg/m³")}</div>
-            </div>
-          </div>
-        </div>
-      )}
-      <p className="source">Data: {data ? data.source : "Open-Meteo, CAMS"} · updated every 10 minutes</p>
-    </div>
-  );
+function fmtDuration(distM, mode) {
+  const min = Math.max(1, Math.round((distM / 1000 / SPEED_KMH[mode]) * 60));
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
 function haversineKm(a, b) {
@@ -445,6 +419,92 @@ function haversineKm(a, b) {
   return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
+/* ---------- Conditions (compact) ---------- */
+function ConditionsCard({ place, onCityChange }) {
+  // `result.key` tells us which location the stored answer belongs to,
+  // so "loading" is simply: the answer is for a different place than the current one.
+  const [result, setResult] = useState({ key: null, data: null, err: "" });
+  const isPreset = PLACES.some((p) => p.name === place.name);
+  const key = `${place.lat},${place.lon}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    api(`/conditions?lat=${place.lat}&lon=${place.lon}`)
+      .then((d) => { if (!cancelled) setResult({ key, data: d, err: "" }); })
+      .catch((x) => { if (!cancelled) setResult({ key, data: null, err: x.message }); });
+    return () => { cancelled = true; };
+  }, [key, place.lat, place.lon]);
+
+  const loading = result.key !== key;
+  const { data, err } = result;
+  const info = data ? aqiInfo(data.air.category) : null;
+
+  return (
+    <section className="card side-card">
+      <div className="side-head">
+        <h3>Conditions now</h3>
+        <select
+          className="select select-sm"
+          aria-label="City"
+          value={isPreset ? place.name : ""}
+          onChange={(e) => {
+            const p = PLACES.find((x) => x.name === e.target.value);
+            if (p) onCityChange(p);
+          }}
+        >
+          {!isPreset && <option value="">{place.name}</option>}
+          {PLACES.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+        </select>
+      </div>
+
+      {err && <div className="alert alert-error">{err}</div>}
+      {loading && !data && <p className="muted">Loading conditions...</p>}
+
+      {data && (
+        <>
+          <div className="cond-row">
+            <div>
+              <div className="big">{fmt(data.weather.temperature_c, "°C")}</div>
+              <span className="muted">{data.weather.description}</span>
+            </div>
+            <div className="cond-aqi">
+              <div className="big">{fmt(data.air.us_aqi)} <span className="unit">AQI</span></div>
+              <span className={`aqi-badge ${info.cls}`}>{data.air.category}</span>
+            </div>
+          </div>
+          {info.advice && <p className="advice">{info.advice}</p>}
+          <details className="more">
+            <summary>More details</summary>
+            <div className="mini">
+              <div><span>Feels like</span>{fmt(data.weather.feels_like_c, "°C")}</div>
+              <div><span>Humidity</span>{fmt(data.weather.humidity_pct, "%")}</div>
+              <div><span>Wind</span>{fmt(data.weather.wind_kmh, " km/h")}</div>
+              <div><span>Rain</span>{fmt(data.weather.precipitation_mm, " mm")}</div>
+              <div><span>PM2.5</span>{fmt(data.air.pm2_5, " µg/m³")}</div>
+              <div><span>PM10</span>{fmt(data.air.pm10, " µg/m³")}</div>
+              <div><span>Ozone</span>{fmt(data.air.ozone, " µg/m³")}</div>
+              <div><span>NO₂</span>{fmt(data.air.no2, " µg/m³")}</div>
+            </div>
+          </details>
+        </>
+      )}
+      <p className="source">
+        Weather and air quality: <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
+        {" · "}
+        <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noreferrer">CAMS (Copernicus)</a>
+        {" · updates every 10 min"}
+      </p>
+    </section>
+  );
+}
+
+/* ---------- Map ---------- */
+const pinIcon = (cls, text) =>
+  L.divIcon({ className: "", html: `<div class="pin ${cls}">${text}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+const START_ICON = pinIcon("pin-start", "A");
+const DEST_ICON = pinIcon("pin-dest", "B");
+const ROUTE_COLORS = { healthiest: "#16a34a", shortest: "#2563eb" };
+
 function MapClickHandler({ onPick }) {
   useMapEvents({
     click(e) {
@@ -454,305 +514,248 @@ function MapClickHandler({ onPick }) {
   return null;
 }
 
-function MapCenter({ lat, lon }) {
+// Moves the map whenever `focus` gets a NEW object, even if it holds the same spot.
+function MapFocus({ focus }) {
   const map = useMap();
   useEffect(() => {
-    map.setView([lat, lon]);
-  }, [lat, lon, map]);
+    if (!focus) return;
+    if (focus.bounds) map.flyToBounds(focus.bounds, { padding: [40, 40], maxZoom: 17, duration: 0.8 });
+    else map.flyTo(focus.center, focus.zoom ?? map.getZoom(), { duration: 0.8 });
+  }, [focus, map]);
   return null;
 }
 
-const fmtCoord = (pt) => (pt ? `${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}` : "Click on map");
-
-function RouteMap({ place, start, setStart, dest, setDest, mode, setMode, onRouteSaved }) {
-  const [picking, setPicking] = useState("start");
-  const [routeData, setRouteData] = useState(null);
-  const [selectedStrategy, setSelectedStrategy] = useState("healthiest");
-  const [routeErr, setRouteErr] = useState("");
-  const [routing, setRouting] = useState(false);
-  const [saveName, setSaveName] = useState("");
-  const [saveMsg, setSaveMsg] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const handlePick = (point) => {
-    setRouteData(null);
-    setRouteErr("");
-    setSaveMsg("");
-    if (picking === "start") {
-      setStart(point);
-      setPicking("dest");
-    } else {
-      setDest(point);
-      if (!start) setPicking("start");
-    }
-  };
-
-  const clear = () => {
-    setStart(null);
-    setDest(null);
-    setRouteData(null);
-    setRouteErr("");
-    setSaveMsg("");
-    setPicking("start");
-  };
-
-  const findRoutes = async () => {
-    if (!start || !dest) return;
-    setRouting(true);
-    setRouteErr("");
-    setSaveMsg("");
-    try {
-      const qs = new URLSearchParams({
-        start_lat: String(start.lat),
-        start_lon: String(start.lng),
-        dest_lat: String(dest.lat),
-        dest_lon: String(dest.lng),
-        mode,
-      });
-      const res = await api(`/route?${qs.toString()}`);
-      setRouteData(res);
-    } catch (x) {
-      setRouteErr(x.message);
-      setRouteData(null);
-    } finally {
-      setRouting(false);
-    }
-  };
-
-  const saveRoute = async () => {
-    if (!routeData || !start || !dest) return;
-    const chosen = routeData[selectedStrategy];
-    setSaving(true);
-    setSaveMsg("");
-    setRouteErr("");
-    try {
-      const fallbackName = `${place.name} (${selectedStrategy}, ${mode})`;
-      await api("/routes", "POST", {
-        name: saveName.trim() || fallbackName,
-        mode,
-        strategy: selectedStrategy,
-        start_lat: start.lat,
-        start_lon: start.lng,
-        dest_lat: dest.lat,
-        dest_lon: dest.lng,
-        distance_m: chosen.distance_m,
-        exposure_score: chosen.exposure_score,
-      });
-      setSaveName("");
-      setSaveMsg("Route saved to your account.");
-      onRouteSaved();
-    } catch (x) {
-      setRouteErr(x.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const straightKm = start && dest ? haversineKm(start, dest) : null;
-
+function TripMap({ initialCenter, start, dest, accuracy, focus, hint, routeData, selected, onSelect, onMapClick, onMoveStart, onMoveDest }) {
+  const order = selected === "healthiest" ? ["shortest", "healthiest"] : ["healthiest", "shortest"];
   return (
-    <div className="card wide">
-      <div className="cond-head">
-        <div>
-          <h3>Route map</h3>
-          <p className="muted map-sub">Click the map to set your start and destination (max ~12 km span).</p>
-        </div>
-        <div className="cond-controls">
-          <select
-            className="select"
-            value={mode}
-            onChange={(e) => { setMode(e.target.value); setRouteData(null); }}
-          >
-            <option value="drive">Drive</option>
-            <option value="walk">Walk</option>
-          </select>
-          <button
-            type="button"
-            className={`btn ${picking === "start" ? "btn-primary" : "btn-outline"}`}
-            onClick={() => setPicking("start")}
-          >
-            Pick start
-          </button>
-          <button
-            type="button"
-            className={`btn ${picking === "dest" ? "btn-primary" : "btn-outline"}`}
-            onClick={() => setPicking("dest")}
-          >
-            Pick destination
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={findRoutes}
-            disabled={!start || !dest || routing}
-          >
-            {routing ? "Finding routes..." : "Find routes"}
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={clear} disabled={!start && !dest}>
-            Clear
-          </button>
-        </div>
-      </div>
+    <div className="planner-map">
+      <MapContainer center={initialCenter} zoom={13} className="leaflet-box">
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <MapFocus focus={focus} />
+        <MapClickHandler onPick={onMapClick} />
 
-      {routeErr && <div className="alert alert-error">{routeErr}</div>}
-      {saveMsg && <div className="alert alert-ok">{saveMsg}</div>}
-
-      <div className="map-points">
-        <div className="map-point">
-          <span className="dot dot-start" />
-          <div>
-            <span className="map-label">Start</span>
-            <strong>{fmtCoord(start)}</strong>
-          </div>
-        </div>
-        <div className="map-point">
-          <span className="dot dot-dest" />
-          <div>
-            <span className="map-label">Destination</span>
-            <strong>{fmtCoord(dest)}</strong>
-          </div>
-        </div>
-        <div className="map-point">
-          <div>
-            <span className="map-label">Straight-line preview</span>
-            <strong>{straightKm !== null ? `${straightKm.toFixed(2)} km` : "Select both points"}</strong>
-          </div>
-        </div>
-      </div>
-
-      <div className="map-wrap">
-        <MapContainer center={[place.lat, place.lon]} zoom={13} className="leaflet-box">
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        {start && accuracy && (
+          <Circle
+            center={[start.lat, start.lng]}
+            radius={accuracy}
+            interactive={false}
+            pathOptions={{ color: "#2563eb", weight: 1, fillOpacity: 0.08 }}
           />
-          <MapCenter lat={place.lat} lon={place.lon} />
-          <MapClickHandler onPick={handlePick} />
-          {start && (
-            <CircleMarker
-              center={[start.lat, start.lng]}
-              radius={9}
-              pathOptions={{ color: "#14532d", fillColor: "#16a34a", fillOpacity: 0.9, weight: 2 }}
-            >
-              <Tooltip permanent direction="top" offset={[0, -8]}>Start</Tooltip>
-            </CircleMarker>
-          )}
-          {dest && (
-            <CircleMarker
-              center={[dest.lat, dest.lng]}
-              radius={9}
-              pathOptions={{ color: "#7f1d1d", fillColor: "#dc2626", fillOpacity: 0.9, weight: 2 }}
-            >
-              <Tooltip permanent direction="top" offset={[0, -8]}>Destination</Tooltip>
-            </CircleMarker>
-          )}
-          {start && dest && !routeData && (
-            <Polyline
-              positions={[[start.lat, start.lng], [dest.lat, dest.lng]]}
-              pathOptions={{ color: "#2563eb", weight: 3, dashArray: "6 6" }}
-            />
-          )}
-          {routeData && (
-            <>
-              <Polyline
-                positions={routeData.shortest.coords}
-                pathOptions={{
-                  color: "#2563eb",
-                  weight: selectedStrategy === "shortest" ? 5 : 3,
-                  opacity: selectedStrategy === "shortest" ? 0.95 : 0.6,
-                  dashArray: "8 6",
-                }}
-              />
-              <Polyline
-                positions={routeData.healthiest.coords}
-                pathOptions={{
-                  color: "#16a34a",
-                  weight: selectedStrategy === "healthiest" ? 5 : 3,
-                  opacity: selectedStrategy === "healthiest" ? 0.95 : 0.7,
-                }}
-              />
-            </>
-          )}
-        </MapContainer>
-      </div>
+        )}
 
-      {routeData && (
-        <div className="route-results">
-          <div className="route-cards">
-            <button
-              type="button"
-              className={`route-opt ${selectedStrategy === "healthiest" ? "route-opt-active" : ""}`}
-              onClick={() => setSelectedStrategy("healthiest")}
-            >
-              <div className="route-opt-head">
-                <span className="dot dot-start" />
-                <strong>Healthiest route (lowest exposure)</strong>
-              </div>
-              <div className="route-metrics">
-                <span>{(routeData.healthiest.distance_m / 1000).toFixed(2)} km</span>
-                <span>Exposure score: {Math.round(routeData.healthiest.exposure_score)}</span>
-              </div>
-            </button>
+        {start && dest && !routeData && (
+          <Polyline
+            positions={[[start.lat, start.lng], [dest.lat, dest.lng]]}
+            interactive={false}
+            pathOptions={{ color: "#64748b", weight: 2, dashArray: "6 6" }}
+          />
+        )}
 
-            <button
-              type="button"
-              className={`route-opt ${selectedStrategy === "shortest" ? "route-opt-active" : ""}`}
-              onClick={() => setSelectedStrategy("shortest")}
-            >
-              <div className="route-opt-head">
-                <span className="dot dot-blue" />
-                <strong>Shortest route (MinHeap A*)</strong>
-              </div>
-              <div className="route-metrics">
-                <span>{(routeData.shortest.distance_m / 1000).toFixed(2)} km</span>
-                <span>Exposure score: {Math.round(routeData.shortest.exposure_score)}</span>
-              </div>
-            </button>
-          </div>
+        {/* Draw the selected route last so it sits on top. Clicking a line selects it. */}
+        {routeData && order.map((key) => (
+          <Polyline
+            key={key}
+            positions={routeData[key].coords}
+            bubblingMouseEvents={false}
+            eventHandlers={{ click: () => onSelect(key) }}
+            pathOptions={{
+              color: ROUTE_COLORS[key],
+              weight: selected === key ? 7 : 4,
+              opacity: selected === key ? 0.95 : 0.45,
+            }}
+          />
+        ))}
 
-          <div className="route-save-bar">
-            <input
-              className="select route-name-input"
-              value={saveName}
-              onChange={(e) => setSaveName(e.target.value)}
-              placeholder={`Name this ${selectedStrategy} route (optional)`}
-            />
-            <button type="button" className="btn btn-outline" onClick={saveRoute} disabled={saving}>
-              {saving ? "Saving..." : "Save selected route"}
-            </button>
-          </div>
-
-          <div className="dsa-bar">
-            <span>
-              <strong>Own MinHeap A*:</strong> {routeData.dsa.own_astar_ms} ms ({routeData.dsa.nodes_explored} nodes explored)
-            </span>
-            <span>
-              <strong>NetworkX A*:</strong> {routeData.dsa.nx_astar_ms} ms ({routeData.dsa.distances_match ? "exact match" : "diff"})
-            </span>
-            <span>
-              <strong>Graph:</strong> {routeData.dsa.graph_nodes} nodes / {routeData.dsa.graph_edges} edges ({routeData.dsa.graph_cache_hit ? "LRU cache hit" : "OSM download"})
-            </span>
-          </div>
-          <p className="source">
-            Exposure uses live US AQI ({fmt(routeData.conditions.us_aqi)} · {routeData.conditions.category}) and weather · Data: {routeData.conditions.source}, OpenStreetMap
-          </p>
-        </div>
-      )}
+        {start && (
+          <Marker
+            position={[start.lat, start.lng]}
+            icon={START_ICON}
+            draggable
+            title="Start (drag to move)"
+            eventHandlers={{ dragend: (e) => onMoveStart(e.target.getLatLng()) }}
+          />
+        )}
+        {dest && (
+          <Marker
+            position={[dest.lat, dest.lng]}
+            icon={DEST_ICON}
+            draggable
+            title="Destination (drag to move)"
+            eventHandlers={{ dragend: (e) => onMoveDest(e.target.getLatLng()) }}
+          />
+        )}
+      </MapContainer>
+      {hint && <div className="map-hint">{hint}</div>}
     </div>
   );
 }
 
+/* ---------- Route results ---------- */
+function RouteResults({ data, mode, selected, onSelect, onSave }) {
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const h = data.healthiest;
+  const s = data.shortest;
+  const same = Math.abs(h.distance_m - s.distance_m) < 1 && Math.abs(h.exposure_score - s.exposure_score) < 1;
+  const lessPct = s.exposure_score > 0 ? Math.round((1 - h.exposure_score / s.exposure_score) * 100) : 0;
+  const extraM = h.distance_m - s.distance_m;
+  const c = data.conditions;
+
+  const save = async () => {
+    setSaving(true);
+    const ok = await onSave(name);
+    if (ok) setName("");
+    setSaving(false);
+  };
+
+  return (
+    <section className="card side-card">
+      <h3>Your routes</h3>
+
+      {same ? (
+        <div className="route-opt route-opt-active">
+          <div className="route-opt-head">
+            <span className="line-swatch" style={{ background: ROUTE_COLORS.healthiest }} />
+            <strong>Best route</strong>
+          </div>
+          <div className="route-main">{fmtKm(h.distance_m)} · about {fmtDuration(h.distance_m, mode)}</div>
+          <div className="muted small">This is both the shortest and the healthiest way.</div>
+        </div>
+      ) : (
+        <div className="route-list">
+          <button
+            type="button"
+            className={`route-opt ${selected === "healthiest" ? "route-opt-active" : ""}`}
+            onClick={() => onSelect("healthiest")}
+          >
+            <div className="route-opt-head">
+              <span className="line-swatch" style={{ background: ROUTE_COLORS.healthiest }} />
+              <strong>Healthier route</strong>
+              <span className="tag">Recommended</span>
+            </div>
+            <div className="route-main">{fmtKm(h.distance_m)} · about {fmtDuration(h.distance_m, mode)}</div>
+            <div className="good small">
+              {lessPct > 0 ? `${lessPct}% less pollution exposure` : "Lower pollution exposure"}
+              {extraM > 50 ? ` · ${fmtMeters(extraM)} longer` : ""}
+            </div>
+          </button>
+          <button
+            type="button"
+            className={`route-opt ${selected === "shortest" ? "route-opt-active" : ""}`}
+            onClick={() => onSelect("shortest")}
+          >
+            <div className="route-opt-head">
+              <span className="line-swatch" style={{ background: ROUTE_COLORS.shortest }} />
+              <strong>Shortest route</strong>
+            </div>
+            <div className="route-main">{fmtKm(s.distance_m)} · about {fmtDuration(s.distance_m, mode)}</div>
+            <div className="muted small">Shortest distance, but busier roads</div>
+          </button>
+        </div>
+      )}
+
+      <div className="save-row">
+        <input
+          className="select"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Name (optional), e.g. Home to work"
+          maxLength={80}
+        />
+        <button type="button" className="btn btn-outline" onClick={save} disabled={saving}>
+          {saving ? "Saving..." : "Save"}
+        </button>
+      </div>
+
+      <p className="muted small">Times are rough estimates. Click a line on the map to compare.</p>
+
+      <details className="more">
+        <summary>Technical details (A* and caching)</summary>
+        <ul className="tech">
+          <li>Our A* (own binary heap): {data.dsa.own_astar_ms} ms, {data.dsa.nodes_explored} nodes explored</li>
+          <li>
+            NetworkX A* (library): {data.dsa.nx_astar_ms} ms, results{" "}
+            {data.dsa.distances_match ? "match ✓" : "differ ✗"}
+          </li>
+          <li>Healthiest A*: {data.dsa.healthiest_nodes_explored} nodes explored</li>
+          <li>
+            Road graph: {data.dsa.graph_nodes} nodes / {data.dsa.graph_edges} edges,{" "}
+            {data.dsa.graph_source?.startsWith("prebuilt:")
+              ? `from the pre-downloaded ${data.dsa.graph_source.slice(9)} map`
+              : data.dsa.graph_cache_hit ? "from our LRU cache" : "downloaded from OpenStreetMap"}
+          </li>
+          <li>
+            Exposure risk factor {c.env_risk} (AQI {fmt(c.us_aqi)}, {fmt(c.temperature_c, "°C")},
+            rain {fmt(c.precipitation_mm, " mm")}, wind {fmt(c.wind_kmh, " km/h")})
+          </li>
+        </ul>
+      </details>
+
+      <p className="source">
+        Roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
+        {" contributors · Air and weather: Open-Meteo, CAMS"}
+      </p>
+    </section>
+  );
+}
+
+/* ---------- Saved routes ---------- */
+function SavedRoutes({ routes, err, onLoad, onDelete }) {
+  return (
+    <section className="card side-card">
+      <h3>Saved routes</h3>
+      {err && <div className="alert alert-error">{err}</div>}
+      {routes.length === 0 ? (
+        <p className="muted small">Routes you save will appear here.</p>
+      ) : (
+        <ul className="saved-list">
+          {routes.map((r) => (
+            <li className="saved-item" key={r.id}>
+              <div className="saved-text">
+                <strong>{r.name}</strong>
+                <span className="muted small">
+                  {r.mode === "walk" ? "Walk" : "Drive"} · {r.strategy === "healthiest" ? "Healthier" : "Shortest"} ·{" "}
+                  {fmtKm(r.distance_m)}
+                </span>
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => onLoad(r)}>Show</button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label={`Delete ${r.name}`}
+                onClick={() => onDelete(r)}
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/* ---------- Dashboard ---------- */
 function Dashboard() {
   const { user } = useAuth();
   const [place, setPlace] = useState(PLACES[0]);
-  const [start, setStart] = useState(null);
-  const [dest, setDest] = useState(null);
+  const [start, setStart] = useState(null); // { lat, lng, label }
+  const [dest, setDest] = useState(null); // { lat, lng }
   const [mode, setMode] = useState("drive");
+  const [accuracy, setAccuracy] = useState(null); // metres, only for "my location"
+  const [focus, setFocus] = useState(null);
+  const [routeData, setRouteData] = useState(null);
+  const [selected, setSelected] = useState("healthiest");
+  const [routing, setRouting] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [locating, setLocating] = useState(false);
+  const [msg, setMsg] = useState(null); // { type: "error" | "ok" | "warn", text }
   const [savedRoutes, setSavedRoutes] = useState([]);
   const [routesErr, setRoutesErr] = useState("");
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const initial = user.name.trim().charAt(0).toUpperCase();
+  const reqId = useRef(0); // ignores answers from searches that were replaced or cancelled
 
   const loadSavedRoutes = async () => {
     try {
@@ -762,91 +765,293 @@ function Dashboard() {
       setRoutesErr(x.message);
     }
   };
-
   useEffect(() => { loadSavedRoutes(); }, []);
 
-  const loadIntoMap = (r) => {
-    setStart({ lat: r.start_lat, lng: r.start_lon });
-    setDest({ lat: r.dest_lat, lng: r.dest_lon });
-    setMode(r.mode);
-    setPlace({ name: r.name, lat: (r.start_lat + r.dest_lat) / 2, lon: (r.start_lon + r.dest_lon) / 2 });
+  // Seconds counter while a search runs
+  useEffect(() => {
+    if (!routing) return undefined;
+    const t0 = Date.now();
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [routing]);
+
+  const resetResult = () => {
+    reqId.current += 1;
+    setRouteData(null);
+    setRouting(false);
+    setMsg(null);
   };
 
-  const deleteSaved = async (id) => {
+  const findRoutes = async (s = start, d = dest, m = mode, strategy = "healthiest") => {
+    if (!s || !d) return;
+    const km = haversineKm(s, d);
+    if (km > MAX_KM) {
+      setMsg({ type: "error", text: `Start and destination are ${km.toFixed(1)} km apart. Please keep them within ${MAX_KM} km.` });
+      return;
+    }
+    const id = ++reqId.current;
+    setElapsed(0);
+    setRouting(true);
+    setMsg(null);
+    setRouteData(null);
     try {
-      await api(`/routes/${id}`, "DELETE");
-      setSavedRoutes((prev) => prev.filter((r) => r.id !== id));
+      const qs = new URLSearchParams({
+        start_lat: String(s.lat), start_lon: String(s.lng),
+        dest_lat: String(d.lat), dest_lon: String(d.lng),
+        mode: m,
+      });
+      const res = await api(`/route?${qs.toString()}`);
+      if (id !== reqId.current) return;
+      setRouteData(res);
+      setSelected(strategy);
+      const all = [...res.shortest.coords, ...res.healthiest.coords];
+      if (all.length) setFocus({ bounds: all });
+    } catch (x) {
+      if (id === reqId.current) setMsg({ type: "error", text: x.message });
+    } finally {
+      if (id === reqId.current) setRouting(false);
+    }
+  };
+
+  const chooseCity = (p) => {
+    setPlace(p);
+    setFocus({ center: [p.lat, p.lon], zoom: 13 });
+  };
+
+  const handleMapClick = (pt) => {
+    resetResult();
+    if (!start) {
+      setStart({ ...pt, label: "Point on map" });
+      setAccuracy(null);
+    } else {
+      setDest(pt);
+    }
+  };
+
+  const moveStart = (ll) => {
+    resetResult();
+    setStart({ lat: ll.lat, lng: ll.lng, label: "Point on map" });
+    setAccuracy(null);
+  };
+  const moveDest = (ll) => {
+    resetResult();
+    setDest({ lat: ll.lat, lng: ll.lng });
+  };
+
+  const locateMe = () => {
+    if (!navigator.geolocation) {
+      setMsg({ type: "error", text: "This browser cannot share your location. Click the map to set your start." });
+      return;
+    }
+    setLocating(true);
+    setMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
+        resetResult();
+        setStart({ lat, lng, label: "Your location" });
+        setAccuracy(acc);
+        setPlace({ name: "My location", lat, lon: lng });
+        if (acc > 300) {
+          setFocus({ bounds: L.latLng(lat, lng).toBounds(acc * 2) });
+          setMsg({
+            type: "warn",
+            text: `Your browser could only estimate your location to within about ${fmtMeters(acc)} (computers without GPS guess from Wi-Fi or your internet connection). Drag the A pin to your exact spot.`,
+          });
+        } else {
+          setFocus({ center: [lat, lng], zoom: 16 });
+        }
+      },
+      (e) => {
+        setLocating(false);
+        setMsg({ type: "error", text: GEO_ERRORS[e.code] || "Could not get your location." });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  };
+
+  const changeMode = (m) => {
+    if (m === mode) return;
+    resetResult();
+    setMode(m);
+  };
+
+  const clearAll = () => {
+    resetResult();
+    setStart(null);
+    setDest(null);
+    setAccuracy(null);
+  };
+
+  const saveRoute = async (name) => {
+    if (!routeData || !start || !dest) return false;
+    const chosen = routeData[selected];
+    try {
+      await api("/routes", "POST", {
+        name: name.trim() || `${selected === "healthiest" ? "Healthier" : "Shortest"} ${mode} route`,
+        mode,
+        strategy: selected,
+        start_lat: start.lat,
+        start_lon: start.lng,
+        dest_lat: dest.lat,
+        dest_lon: dest.lng,
+        distance_m: chosen.distance_m,
+        exposure_score: chosen.exposure_score,
+      });
+      setMsg({ type: "ok", text: "Route saved." });
+      loadSavedRoutes();
+      return true;
+    } catch (x) {
+      setMsg({ type: "error", text: x.message });
+      return false;
+    }
+  };
+
+  const showSaved = (r) => {
+    const s = { lat: r.start_lat, lng: r.start_lon, label: "Saved start" };
+    const d = { lat: r.dest_lat, lng: r.dest_lon };
+    resetResult();
+    setStart(s);
+    setDest(d);
+    setMode(r.mode);
+    setAccuracy(null);
+    setPlace({ name: r.name, lat: (s.lat + d.lat) / 2, lon: (s.lng + d.lng) / 2 });
+    setFocus({ bounds: [[s.lat, s.lng], [d.lat, d.lng]] });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    findRoutes(s, d, r.mode, r.strategy);
+  };
+
+  const deleteSaved = async (r) => {
+    if (!window.confirm(`Delete "${r.name}"?`)) return;
+    try {
+      await api(`/routes/${r.id}`, "DELETE");
+      setSavedRoutes((prev) => prev.filter((x) => x.id !== r.id));
     } catch (x) {
       setRoutesErr(x.message);
     }
   };
 
+  let hint = "";
+  if (!start) hint = "Click the map to set your start (A)";
+  else if (!dest) hint = "Now click the map to set your destination (B)";
+  else if (!routeData && !routing) hint = "Press Find routes. Drag A or B to adjust.";
+
+  const firstName = user.name.trim().split(/\s+/)[0];
+
   return (
-    <div className="page">
-      <div className="dash-head">
-        <div className="avatar">{initial}</div>
-        <div>
-          <h1>{greeting}, {user.name}</h1>
-          <p className="muted">Here is an overview of your account.</p>
-        </div>
+    <div className="page page-wide">
+      <div className="dash-title">
+        <h1>Plan a trip</h1>
+        <p className="muted">Hi {firstName}. Pick two points to compare the shortest and the healthiest way there.</p>
       </div>
 
-      <div className="grid">
-        <Conditions place={place} setPlace={setPlace} />
-
-        <RouteMap
-          place={place}
+      <div className="planner">
+        <TripMap
+          initialCenter={[place.lat, place.lon]}
           start={start}
-          setStart={setStart}
           dest={dest}
-          setDest={setDest}
-          mode={mode}
-          setMode={setMode}
-          onRouteSaved={loadSavedRoutes}
+          accuracy={accuracy}
+          focus={focus}
+          hint={hint}
+          routeData={routeData}
+          selected={selected}
+          onSelect={setSelected}
+          onMapClick={handleMapClick}
+          onMoveStart={moveStart}
+          onMoveDest={moveDest}
         />
 
-        <div className="card wide">
-          <h3>Saved routes</h3>
-          {routesErr && <div className="alert alert-error">{routesErr}</div>}
-          {savedRoutes.length === 0 ? (
-            <p className="muted">No saved routes yet. Pick start and destination on the map, click Find routes, and save one.</p>
-          ) : (
-            <div className="saved-list">
-              {savedRoutes.map((r) => (
-                <div className="saved-item" key={r.id}>
-                  <div>
-                    <strong>{r.name}</strong>
-                    <div className="muted saved-meta">
-                      {r.mode} · {r.strategy} · {(r.distance_m / 1000).toFixed(2)} km · exposure {Math.round(r.exposure_score)}
-                    </div>
-                  </div>
-                  <div className="cond-controls">
-                    <button type="button" className="btn btn-outline" onClick={() => loadIntoMap(r)}>Load on map</button>
-                    <button type="button" className="btn btn-ghost" onClick={() => deleteSaved(r.id)}>Delete</button>
-                  </div>
-                </div>
+        <div className="planner-side">
+          <section className="card side-card">
+            <div className="segmented" role="group" aria-label="Travel mode">
+              {[["drive", "🚗 Drive"], ["walk", "🚶 Walk"]].map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={mode === v ? "seg-on" : ""}
+                  aria-pressed={mode === v}
+                  onClick={() => changeMode(v)}
+                >
+                  {label}
+                </button>
               ))}
             </div>
+
+            <div className="point-row">
+              <span className="pin pin-start pin-sm">A</span>
+              <div className="point-text">
+                <span className="point-label">Start</span>
+                <span className={start ? "" : "muted"}>{start ? start.label : "Click the map"}</span>
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={locateMe} disabled={locating}>
+                {locating ? "Locating..." : "📍 My location"}
+              </button>
+            </div>
+
+            <div className="point-row">
+              <span className="pin pin-dest pin-sm">B</span>
+              <div className="point-text">
+                <span className="point-label">Destination</span>
+                <span className={dest ? "" : "muted"}>
+                  {dest ? `Point on map${start ? ` · ${haversineKm(start, dest).toFixed(1)} km away` : ""}` : "Click the map"}
+                </span>
+              </div>
+            </div>
+
+            {msg && <div className={`alert alert-${msg.type}`}>{msg.text}</div>}
+
+            {routing ? (
+              <div className="loading-box">
+                <span className="spinner" aria-hidden="true" />
+                <div>
+                  <strong>Finding routes... {elapsed}s</strong>
+                  <p className="muted small">
+                    {elapsed < 4
+                      ? "Checking roads and air quality."
+                      : "Downloading the road map for this area. The first search in a new area can take a while; searches nearby are quick afterwards."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="action-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-grow"
+                  onClick={() => findRoutes()}
+                  disabled={!start || !dest}
+                >
+                  Find routes
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={clearAll} disabled={!start && !dest}>
+                  Clear
+                </button>
+              </div>
+            )}
+          </section>
+
+          {routeData && (
+            <RouteResults
+              data={routeData}
+              mode={mode}
+              selected={selected}
+              onSelect={setSelected}
+              onSave={saveRoute}
+            />
           )}
-        </div>
 
-        <div className="card">
-          <h3>Account details</h3>
-          <dl className="details">
-            <div><dt>Name</dt><dd>{user.name}</dd></div>
-            <div><dt>Email</dt><dd>{user.email}</dd></div>
-            <div><dt>Status</dt><dd><span className="badge badge-ok">Verified</span></dd></div>
-            <div><dt>Account ID</dt><dd>#{user.id}</dd></div>
-          </dl>
-        </div>
+          <ConditionsCard place={place} onCityChange={chooseCity} />
 
-        <div className="card">
-          <h3>Security</h3>
-          <ul className="checklist">
-            <li>Email verified with a one-time code</li>
-            <li>Password stored as a secure hash</li>
-            <li>Signed session token (12 hours)</li>
-          </ul>
+          <SavedRoutes routes={savedRoutes} err={routesErr} onLoad={showSaved} onDelete={deleteSaved} />
+
+          <details className="card side-card account">
+            <summary>Your account</summary>
+            <dl className="details">
+              <div><dt>Name</dt><dd>{user.name}</dd></div>
+              <div><dt>Email</dt><dd>{user.email}</dd></div>
+              <div><dt>Status</dt><dd><span className="badge badge-ok">Verified</span></dd></div>
+            </dl>
+          </details>
         </div>
       </div>
     </div>
