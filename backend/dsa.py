@@ -285,3 +285,59 @@ def astar_route(
                 open_heap.push(tentative_g + heuristic(neighbor), neighbor)
 
     raise ValueError("No path found between start and destination on road graph")
+
+
+class SpatialGrid:
+    """Uniform grid (spatial hash) for fast "what is near this point?" queries.
+
+    The map is cut into square cells of `cell_deg` degrees. Each cell key
+    (row, col) maps to a list of the items inside it (a hash map of buckets).
+    A radius query only looks at the cells the search circle can touch,
+    instead of checking every item.
+
+    Time complexity:
+      insert: O(1)
+      query_radius: O(c + k) where c = cells touched (9 when radius <= cell size)
+                    and k = items in those cells. A plain list would be O(N).
+    Space complexity: O(N) for N items.
+    """
+
+    def __init__(self, cell_deg: float = 0.0025) -> None:  # ~280 m north-south
+        if cell_deg <= 0:
+            raise ValueError("cell_deg must be positive")
+        self.cell_deg = cell_deg
+        self._cells: dict[tuple[int, int], list[tuple[float, float, Any]]] = {}
+        self._count = 0
+
+    def __len__(self) -> int:
+        return self._count
+
+    def _cell(self, lat: float, lon: float) -> tuple[int, int]:
+        return math.floor(lat / self.cell_deg), math.floor(lon / self.cell_deg)
+
+    def insert(self, lat: float, lon: float, item: Any) -> None:
+        """Add an item at (lat, lon). Time: O(1)."""
+        self._cells.setdefault(self._cell(lat, lon), []).append((lat, lon, item))
+        self._count += 1
+
+    def query_radius(self, lat: float, lon: float, radius_m: float) -> list[tuple[float, Any]]:
+        """Return [(distance_m, item), ...] for items within radius_m, nearest first.
+
+        Time: O(c + k + m log m) where m = matches (usually very small).
+        """
+        if self._count == 0:
+            return []
+        dlat = radius_m / 111_320.0  # metres per degree of latitude
+        # One degree of longitude gets shorter towards the poles.
+        dlon = radius_m / (111_320.0 * max(0.01, math.cos(math.radians(lat))))
+        r0, c0 = self._cell(lat - dlat, lon - dlon)
+        r1, c1 = self._cell(lat + dlat, lon + dlon)
+        out = []
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                for ilat, ilon, item in self._cells.get((r, c), ()):
+                    d = haversine_m(lat, lon, ilat, ilon)
+                    if d <= radius_m:
+                        out.append((d, item))
+        out.sort(key=lambda pair: pair[0])
+        return out

@@ -30,6 +30,12 @@
 
 - **Two-tier rate limit on `/api/route` (2026-12-07):** `_route_limiter` caps every request (20 per IP per 5 min, CPU work). `_download_limiter` caps only cache misses that hit the public Overpass server (5 per IP per 15 min), checked inside `load_road_graph` right before `ox.graph_from_bbox`, so pre-built Lahore and cached areas are free. Same in-memory `SlidingWindowLimiter` as auth; resets on restart.
 
+- **Crowd hazard reports (feature 7, 2026-12-07).** Logged-in users report a hazard (7 fixed kinds) at a point; it expires by itself (2-72 h by kind), so stale reports clean themselves up without moderation. Reports raise the cost of roads within 150 m in the healthiest route by `(1 + penalty)`. Only the largest penalty counts, so many reports at one spot cannot make a road infinitely expensive. The penalty only increases costs, so the scaled A* heuristic stays admissible (verified against Dijkstra). Reporter IDs are never shown publicly.
+- **Own `SpatialGrid` (spatial hash) in `dsa.py`** for "reports near this road/point": O(1) insert, O(cells + nearby items) radius query, versus O(N) for a list scan. Used per edge during A* (memoised in `HazardLookup`) and for `GET /api/hazards`. SQL first narrows to a bounding box with `idx_hazards_lat_lon`. Not chosen: an R-tree or a library (SQLite R*Tree, `rtree`); a uniform grid is enough at this scale and is our own DSA.
+- **Forgot password reuses the OTP columns** with a purpose tag in the HMAC (`reset:email:code`), so there is no new table and a sign-up code cannot reset a password. A reset bumps `token_version` (logs out all devices) and clears the login lock. Only VERIFIED accounts get reset codes, and the reply is the same whether or not the email exists.
+- **Scope rule (user, 2026-12-07):** build only the necessary backend features now. Extra security and UI polish come later and are listed in `PROGRESS.md` > Backlog. New UI for new features is a plain placeholder only.
+- **LLM agent + MCP not built yet.** It needs new dependencies (`anthropic`, `mcp`) and an API key, so it waits for the user's go-ahead.
+
 ## Rejected or avoided (do not re-suggest)
 - **Next.js:** adds many new concepts, and SSR is not needed here. React + Vite is simpler.
 - **Python 3.14 (system) for the project:** too new. `osmnx` and its dependencies may lag. Use the 3.12 venv.

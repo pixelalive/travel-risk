@@ -10,7 +10,7 @@ Table `users` (created in `db()` via `CREATE TABLE IF NOT EXISTS`):
 | email | TEXT UNIQUE NOT NULL | stored lowercase |
 | password_hash | TEXT NOT NULL | bcrypt |
 | verified | INTEGER DEFAULT 0 | 1 after OTP verified |
-| otp_hash | TEXT | HMAC-SHA256(JWT_SECRET, "email:code"); NULL after use, after 5 wrong tries, or if the email fails |
+| otp_hash | TEXT | HMAC-SHA256(JWT_SECRET, "email:code") for sign-up codes, or `"reset:email:code"` for password-reset codes (a code only works for its own purpose); NULL after use, after 5 wrong tries, or if the email fails |
 | otp_expires | REAL | Unix time; code valid 10 minutes |
 | otp_attempts | INTEGER NOT NULL DEFAULT 0 | wrong + right tries on the current code (max 5); incremented atomically |
 | otp_sent_at | REAL | Unix time of last code email (60 s resend cooldown) |
@@ -38,7 +38,22 @@ Table `saved_routes` (created in `db()` via `CREATE TABLE IF NOT EXISTS`, indexe
 | exposure_score | REAL NOT NULL | |
 | created_at | REAL NOT NULL | Unix timestamp |
 
-Planned later: crowd reports. Add indexes on location/time columns when added.
+Table `hazard_reports` (crowd hazard reports, created in `db()`):
+
+| Column | Type | Notes |
+|---|---|---|
+| id | INTEGER PK AUTOINCREMENT | |
+| user_id | INTEGER NOT NULL | reporter (`users.id`); never returned by the public list |
+| kind | TEXT NOT NULL | one of `HAZARD_TYPES`: `smoke`, `dust`, `flooding`, `construction`, `traffic_jam`, `accident`, `other` |
+| note | TEXT NOT NULL DEFAULT '' | optional, max 200 chars |
+| lat | REAL NOT NULL | |
+| lon | REAL NOT NULL | |
+| created_at | REAL NOT NULL | Unix time |
+| expires_at | REAL NOT NULL | `created_at + hours` of the kind (2 h to 72 h); expired rows are ignored and deleted on the next new report |
+
+Indexes: `idx_hazards_lat_lon (lat, lon)` (box queries), `idx_hazards_expires (expires_at)` (cleanup), `idx_hazards_user (user_id, created_at DESC)` ("my reports").
+
+Hazard kinds (`HAZARD_TYPES` in `main.py`): label, penalty, lifetime: smoke 1.5 / 6 h, dust 1.0 / 6 h, flooding 3.0 / 12 h, construction 0.8 / 72 h, traffic_jam 0.6 / 2 h, accident 1.0 / 3 h, other 0.5 / 6 h. A road edge whose midpoint is within `HAZARD_RADIUS_M` = 150 m of a report costs `length * (1 + env_risk * road_factor) * (1 + penalty)` in the healthiest route (largest penalty only; reports do not stack).
 
 ## Environment variables (`backend/.env`, keys only)
 - `JWT_SECRET` (REQUIRED, 32+ characters; the server refuses to start otherwise)
@@ -51,6 +66,8 @@ If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are pr
 - `VerifyIn {email: EmailStr, otp: str}`
 - `LoginIn {email: EmailStr, password: str}`
 - `EmailIn {email: EmailStr}`
+- `ResetPasswordIn {email: EmailStr, otp: str, new_password: str}` (same password rules as sign-up)
+- `HazardIn {kind: str, lat: float (-90..90), lon: float (-180..180), note: str (<=200, default "")}`
 - `SavedRouteIn {name: str (<=200), mode: str, strategy: str, start_lat/dest_lat: float (-90..90), start_lon/dest_lon: float (-180..180), distance_m: float (0..1e6), exposure_score: float (>=0)}`
 
 ## Auth
@@ -67,13 +84,20 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 | POST `/verify-otp` | no | VerifyIn | `{token}` | 400 wrong (`N attempts left`)/expired code, 429 too many tries |
 | POST `/resend-otp` | no | EmailIn | `{message}` (generic) | 429 cooldown/limits, 503 email failed |
 | POST `/login` | no | LoginIn | `{token}` | 401 wrong creds, 403 not verified (new OTP issued unless cooldown), 429 locked/IP limit |
+| POST `/forgot-password` | no | EmailIn | `{message}` (generic; a code is emailed only to a VERIFIED account) | 429 cooldown/limits, 503 email failed |
+| POST `/reset-password` | no | ResetPasswordIn | `{token}`; sets the new password, clears the login lock, logs out all old sessions | 400 password rules / wrong (`N attempts left`) / expired code, 429 too many tries |
 | POST `/logout` | Bearer | none | `{ok: true}`; all of the user's tokens stop working | 401 |
 | GET `/me` | Bearer | none | `{id, name, email}` | 401 |
 | GET `/conditions?lat&lon` | no (public for now) | lat -90..90, lon -180..180 | see below | 422 bad coords, 502 upstream down |
-| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`), max 12 km span | `{mode, conditions, shortest, healthiest, dsa}` (`dsa` includes `healthiest_nodes_explored` and `graph_source`: `prebuilt:<city>` / `cache` / `download`) | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
+| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`), max 12 km span | `{mode, conditions, shortest, healthiest, dsa}`; each route has `coords, distance_m, exposure_score, hazards_near` (`dsa` includes `healthiest_nodes_explored`, `hazards_considered` and `graph_source`: `prebuilt:<city>` / `cache` / `download`) | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
 | GET `/routes` | Bearer | none | list of saved routes (max 20, newest first) | 401 |
 | POST `/routes` | Bearer | SavedRouteIn | saved route object | 400 invalid mode/strategy, 401 |
 | DELETE `/routes/{route_id}` | Bearer | path `route_id` | `{ok: true}` | 401, 404 not found |
+| GET `/hazard-types` | no | none | `[{kind, label, penalty, hours}]` | none |
+| GET `/hazards?lat&lon&radius_km` | no | point + `radius_km` (default 5, max 20) | unexpired reports, nearest first, max 200: `[{id, kind, label, note, lat, lon, created_at, expires_at, distance_m}]` | 422 bad params |
+| GET `/hazards/mine` | Bearer | none | the user's unexpired reports (max 50, newest first) | 401 |
+| POST `/hazards` | Bearer (10 reports per user per hour) | HazardIn | the created report | 400 unknown kind, 401, 429 |
+| DELETE `/hazards/{hazard_id}` | Bearer | path | `{ok: true}` (own reports only) | 401, 404 |
 
 `/conditions` response:
 ```
@@ -90,4 +114,4 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`.
 
 ## Frontend routes
-`/` Home, `/signup`, `/verify?email=...`, `/login` (guests only); `/dashboard` (logged in only); unknown paths redirect to `/`.
+`/` Home, `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); `/dashboard` (logged in only); unknown paths redirect to `/`.

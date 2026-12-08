@@ -25,6 +25,27 @@
 - `/api/route` rate limits: 20 requests per IP per 5 min; 5 new-area downloads per IP per 15 min (pre-built/cached maps do not count). Offline-tested.
 - Found why real emails could not log in: `backend/.env` has only `JWT_SECRET`, no `SMTP_USER`/`SMTP_PASS`, so every code was printed to the uvicorn terminal. **The user has NOT done the Gmail setup yet.**
 
+### 2026-12-07 session 2: remaining main backend features (offline-tested, NOT browser-tested)
+The user asked to set testing aside and finish the necessary backend features first, with placeholder UI only and security extras documented for later (see Backlog).
+- **Crowd hazard reports (feature 7):** `hazard_reports` table + 3 indexes; `GET /api/hazard-types`, `GET /api/hazards` (public, nearby, nearest first), `GET /api/hazards/mine`, `POST /api/hazards` (login, 10/hour), `DELETE /api/hazards/{id}` (own only). Reports expire by themselves (2-72 h by kind).
+- **Hazards in routing:** the healthiest route avoids roads within 150 m of a report (`HazardLookup` in `main.py`); each route now returns `hazards_near`, and `dsa.hazards_considered` shows how many reports were used.
+- **New DSA: `SpatialGrid`** (spatial hash, `dsa.py`): insert `O(1)`, radius query `O(c + k)` (c = cells touched, about 9; k = items in them) instead of `O(N)`.
+- **Forgot password:** `POST /api/forgot-password` + `POST /api/reset-password` (emailed 6-digit code, same limits as sign-up codes; reset logs out all devices and returns a new token). Shared code checker `consume_otp()` now also used by `/verify-otp`.
+- Saved-routes endpoints switched to `with get_db()` (the connection always closes).
+- Placeholder UI: `/forgot` page (link on the login page), "Hazard reports" card on `/dashboard` (report at pin A, list within 5 km, delete own), hazard count line under the route cards. Lint + build pass.
+- Offline checks (throwaway DB copy, not the real `app.db`): 24/24 pass, including `SpatialGrid` vs brute force (200 queries), the full reset flow, all hazard endpoints, and healthiest A* with hazards = Dijkstra optimum.
+
+## Time complexity summary (DSA)
+| Structure / algorithm | Where | Time | Space |
+|---|---|---|---|
+| `MinHeap` push / pop | `dsa.py` | `O(log N)` | `O(N)` |
+| `astar_route` | `dsa.py` | `O((V + E) log V)` | `O(V)` |
+| `LRUCache` get / put | `dsa.py` | `O(1)` | `O(capacity)` |
+| `SlidingWindowLimiter.hit` | `dsa.py` | `O(1)` amortized | `O(keys * limit)` |
+| `SpatialGrid` insert / query_radius | `dsa.py` | `O(1)` / `O(c + k + m log m)` | `O(N)` |
+| `nearest_node` | `dsa.py` | `O(V)` | `O(1)` |
+| `HazardLookup.edge` (memoised) | `main.py` | `O(c + k)` first time, `O(1)` after | `O(edges seen)` |
+
 ## Active Troubleshooting
 - **Lahore map not downloaded yet.** Public Overpass servers were failing all session on 2026-12-07: overpass-api.de 502 Bad Gateway for ~50 min; kumi.systems, private.coffee, maps.mail.ru and openstreetmap.ru also failed. `prepare_graphs.py` was stopped by request; `backend/graphs/` does not exist. Some pieces are cached in `backend/cache/` (~20 MB), so a re-run resumes. Until the file exists, Lahore routes still download live and may be very slow or fail with "Could not download the road map right now".
 - **"My location" inaccurate on desktop** is expected (no GPS, Wi-Fi/IP guess). The UI shows an accuracy circle and asks the user to drag pin A. Not yet browser-checked.
@@ -37,6 +58,25 @@
    - Auth: sign up with a real address (`name+t1@gmail.com`), code arrives (check Spam); wrong code shows "N attempts left"; "Resend in 60s" countdown; log in, log out, log back in; 5 wrong passwords show the 15-min lock message.
    - Dashboard: click A then B in Lahore, Find routes, Healthier vs Shortest cards and lines, drag pins, Drive/Walk, "My location" pans the map, save / Show / delete a saved route, "More details" and "Technical details" open, city dropdown moves the map.
    - Swagger (`http://127.0.0.1:8000/docs`): `/api/route` gives 429 after 20 quick calls.
+   - New (session 2): Forgot password (`/forgot`: code arrives, wrong code shows attempts left, new password logs in, old tab is logged out). Hazards: report at pin A, it appears in the list, delete it, a flood report on the healthier line makes the next search pick a different line.
 4. Fix whatever the tests find, then make a normal (non-WIP) commit and push.
-5. Still open: `get_db()` for the saved-routes endpoints; maybe rate-limit `/api/conditions`. Later: forgot-password flow, httpOnly cookie instead of localStorage.
-6. Stretch / later: crowd hazard reports, LLM chat agent + MCP tools, Docker/Podman Compose, deployment, test suite + README + architecture diagram.
+5. Decide on the LLM agent + MCP (needs `anthropic` + `mcp` packages and an API key; ask the user first).
+
+## Backlog (documented, NOT built; add later)
+**Security (postponed by the user on 2026-12-07):**
+- Rate-limit `GET /api/conditions` and `GET /api/hazards` per IP (reuse `SlidingWindowLimiter`); they are public and call Open-Meteo / the DB.
+- Move the token from `localStorage` to an httpOnly cookie + CSRF protection (resists XSS stealing the token).
+- Persistent rate limits (SQLite table) so limits survive a restart and work with several server processes.
+- Hazard abuse controls: "confirm / not there anymore" votes, hide reports with many "not there" votes, cap active reports per user, admin/moderator delete.
+- "Change password" while logged in (old + new password) and "log out other devices" button (backend already has `token_version`).
+- Send an email when the password is changed or reset ("If this wasn't you...").
+- Check new passwords against a list of common passwords.
+- Account deletion (delete user + saved routes + hazard reports).
+- HTTPS + secure headers (HSTS, CSP) at deployment.
+
+**Features / infrastructure:**
+- Real UI for hazards: markers on the map, click the map to report, colours by kind.
+- LLM chat agent + MCP tools (stretch, cut first).
+- Docker/Podman Compose, deployment.
+- Automated test suite (turn the offline checks into `unittest` files), README, architecture diagram, demo script.
+- Optional: "best time to leave" using the Open-Meteo hourly AQI forecast.

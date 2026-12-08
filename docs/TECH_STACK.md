@@ -36,8 +36,8 @@ travel-risk/
   AGENTS.md
   docs/                  (PRD, TECH_STACK, SCHEMA, PROGRESS, DECISIONS)
   backend/
-    main.py              (ALL endpoints, db, auth, conditions, route, saved_routes)
-    dsa.py               (MinHeap, LRUCache, astar_route, nearest_node, haversine_m)
+    main.py              (ALL endpoints, db, auth + password reset, conditions, route, saved_routes, hazards)
+    dsa.py               (MinHeap, LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, nearest_node, haversine_m)
     prepare_graphs.py    (one-time city road-map download -> graphs/)
     graphs/              (pre-downloaded city graphs *.pkl, gitignored)
     cache/               (osmnx Overpass response cache, gitignored)

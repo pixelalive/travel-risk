@@ -26,9 +26,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
 try:
-    from backend.dsa import LRUCache, SlidingWindowLimiter, astar_route, haversine_m, nearest_node
+    from backend.dsa import LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m, nearest_node
 except ImportError:
-    from dsa import LRUCache, SlidingWindowLimiter, astar_route, haversine_m, nearest_node
+    from dsa import LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m, nearest_node
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -146,6 +146,23 @@ def db():
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_saved_routes_user ON saved_routes(user_id, created_at DESC)"
     )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS hazard_reports(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL
+        )"""
+    )
+    # lat/lon index: fast "reports inside this box" queries; expires index: fast cleanup;
+    # user index: fast "my reports".
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_lat_lon ON hazard_reports(lat, lon)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_expires ON hazard_reports(expires_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_user ON hazard_reports(user_id, created_at DESC)")
     conn.commit()
     return conn
 
@@ -180,6 +197,19 @@ class EmailIn(BaseModel):
     email: EmailStr
 
 
+class ResetPasswordIn(BaseModel):
+    email: EmailStr
+    otp: str = Field(max_length=12)
+    new_password: str = Field(max_length=200)
+
+
+class HazardIn(BaseModel):
+    kind: str = Field(max_length=30)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    note: str = Field(default="", max_length=200)
+
+
 class SavedRouteIn(BaseModel):
     name: str = Field(max_length=200)
     mode: str
@@ -203,10 +233,20 @@ def limit_ip(request: Request) -> None:
         raise HTTPException(429, f"Too many requests. Please wait {math.ceil(wait / 60)} minute(s) and try again.")
 
 
-def otp_digest(email: str, code: str) -> str:
+OTP_PURPOSES = {
+    # purpose: (email subject, what the email says the code is for)
+    "verify": ("Your TravelRisk verification code", "verification code"),
+    "reset": ("Your TravelRisk password reset code", "password reset code"),
+}
+
+
+def otp_digest(email: str, code: str, purpose: str = "verify") -> str:
     """HMAC-SHA256 keyed with the server secret. A plain SHA-256 of a 6-digit
-    code could be reversed by trying all 1,000,000 codes if app.db leaked."""
-    return hmac.new(SECRET.encode(), f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
+    code could be reversed by trying all 1,000,000 codes if app.db leaked.
+    The purpose is mixed in, so a sign-up code can never work as a reset code.
+    ("verify" keeps the old format, so codes sent before this change still work.)"""
+    msg = f"{email}:{code}" if purpose == "verify" else f"{purpose}:{email}:{code}"
+    return hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
 
 
 def check_password_rules(password: str, email: str) -> None:
@@ -218,25 +258,26 @@ def check_password_rules(password: str, email: str) -> None:
         raise HTTPException(400, "Please choose a stronger password")
 
 
-def send_otp_email(to: str, code: str) -> None:
+def send_otp_email(to: str, code: str, purpose: str = "verify") -> None:
     if not EMAIL_ENABLED:
-        print(f"[DEV] Email not configured. OTP for {to}: {code}")
+        print(f"[DEV] Email not configured. {purpose.upper()} OTP for {to}: {code}")
         return
+    subject, what = OTP_PURPOSES[purpose]
     msg = EmailMessage()
-    msg["Subject"] = "Your TravelRisk verification code"
+    msg["Subject"] = subject
     msg["From"] = f"TravelRisk <{SMTP_USER}>"
     msg["To"] = to
     msg.set_content(
-        f"Your TravelRisk verification code is: {code}\n\n"
+        f"Your TravelRisk {what} is: {code}\n\n"
         f"It expires in {OTP_TTL_SECONDS // 60} minutes.\n"
-        "If you did not try to sign up or log in, you can ignore this email.\n"
+        "If you did not ask for this, you can ignore this email.\n"
     )
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as s:
         s.login(SMTP_USER, SMTP_PASS)
         s.send_message(msg)
 
 
-def issue_otp(conn, user) -> None:
+def issue_otp(conn, user, purpose: str = "verify") -> None:
     """Create, store (hashed) and email a new code for this user row.
 
     Raises 429 if a code was sent less than OTP_RESEND_COOLDOWN seconds ago or
@@ -253,17 +294,50 @@ def issue_otp(conn, user) -> None:
     code = f"{secrets.randbelow(1_000_000):06d}"
     conn.execute(
         "UPDATE users SET otp_hash=?, otp_expires=?, otp_attempts=0, otp_sent_at=? WHERE id=?",
-        (otp_digest(user["email"], code), now + OTP_TTL_SECONDS, now, user["id"]),
+        (otp_digest(user["email"], code, purpose), now + OTP_TTL_SECONDS, now, user["id"]),
     )
     conn.commit()
     try:
-        send_otp_email(user["email"], code)
+        send_otp_email(user["email"], code, purpose)
     except (smtplib.SMTPException, OSError) as e:
         # Never print the code here: in real-email mode it must only reach the inbox.
         print(f"[EMAIL FAILED] to {user['email']}: {e!r}")
         conn.execute("UPDATE users SET otp_hash=NULL, otp_sent_at=NULL WHERE id=?", (user["id"],))
         conn.commit()
         raise HTTPException(503, "We couldn't send the verification email right now. Please try again in a minute.")
+
+
+def consume_otp(conn, user, code: str, purpose: str) -> None:
+    """Check a 6-digit code for this user and use it up. Raises on failure.
+
+    Shared by /verify-otp and /reset-password. The caller has already checked
+    that the user is in the right state (unverified for "verify", verified for
+    "reset"). On success the code is cleared, so it works only once.
+    """
+    if not (len(code) == 6 and code.isdigit()):
+        raise HTTPException(400, "Please enter the 6-digit code from the email")
+    if not user["otp_hash"] or time.time() > user["otp_expires"]:
+        raise HTTPException(400, "This code has expired or is invalid. Please request a new one.")
+    # Count the attempt FIRST in one atomic UPDATE, so parallel guesses can't
+    # sneak past the limit.
+    cur = conn.execute(
+        "UPDATE users SET otp_attempts = otp_attempts + 1 WHERE id=? AND otp_attempts < ?",
+        (user["id"], OTP_MAX_ATTEMPTS),
+    )
+    conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(429, "Too many wrong codes. Please request a new code.")
+
+    if not hmac.compare_digest(otp_digest(user["email"], code, purpose), user["otp_hash"]):  # constant-time
+        left = OTP_MAX_ATTEMPTS - (user["otp_attempts"] + 1)
+        if left <= 0:
+            conn.execute("UPDATE users SET otp_hash=NULL WHERE id=?", (user["id"],))
+            conn.commit()
+            raise HTTPException(429, "Too many wrong codes. Please request a new code.")
+        raise HTTPException(400, f"Wrong code. {left} attempt{'s' if left != 1 else ''} left.")
+
+    conn.execute("UPDATE users SET otp_hash=NULL, otp_attempts=0 WHERE id=?", (user["id"],))
+    conn.commit()
 
 
 def make_token(user) -> str:
@@ -343,35 +417,13 @@ def register(d: RegisterIn, request: Request):
 def verify_otp(d: VerifyIn, request: Request):
     limit_ip(request)
     email = d.email.lower()
-    code = d.otp.strip()
-    if not (len(code) == 6 and code.isdigit()):
-        raise HTTPException(400, "Please enter the 6-digit code from the email")
-
     with get_db() as conn:
         u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        if not u or u["verified"] or not u["otp_hash"] or time.time() > u["otp_expires"]:
+        if not u or u["verified"]:
             raise HTTPException(400, "This code has expired or is invalid. Please request a new one.")
-        # Count the attempt FIRST in one atomic UPDATE, so parallel guesses can't
-        # sneak past the limit.
-        cur = conn.execute(
-            "UPDATE users SET otp_attempts = otp_attempts + 1 WHERE id=? AND otp_attempts < ?",
-            (u["id"], OTP_MAX_ATTEMPTS),
-        )
-        conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(429, "Too many wrong codes. Please request a new code.")
-
-        if not hmac.compare_digest(otp_digest(email, code), u["otp_hash"]):  # constant-time compare
-            left = OTP_MAX_ATTEMPTS - (u["otp_attempts"] + 1)
-            if left <= 0:
-                conn.execute("UPDATE users SET otp_hash=NULL WHERE id=?", (u["id"],))
-                conn.commit()
-                raise HTTPException(429, "Too many wrong codes. Please request a new code.")
-            raise HTTPException(400, f"Wrong code. {left} attempt{'s' if left != 1 else ''} left.")
-
+        consume_otp(conn, u, d.otp.strip(), "verify")
         conn.execute(
-            """UPDATE users SET verified=1, otp_hash=NULL, otp_attempts=0,
-                                failed_logins=0, locked_until=NULL WHERE id=?""",
+            "UPDATE users SET verified=1, failed_logins=0, locked_until=NULL WHERE id=?",
             (u["id"],),
         )
         conn.commit()
@@ -430,6 +482,42 @@ def login(d: LoginIn, request: Request):
                 if e.status_code != 429:  # a recent code still works, so a cooldown is fine here
                     raise
             raise HTTPException(403, "Email not verified. Enter the code we emailed you.")
+    return {"token": make_token(u)}
+
+
+@app.post("/api/forgot-password")
+def forgot_password(d: EmailIn, request: Request):
+    """Email a 6-digit reset code to a VERIFIED account. Same reply whether or
+    not the account exists, so this cannot be used to discover emails."""
+    limit_ip(request)
+    email = d.email.lower()
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if u and u["verified"]:
+            issue_otp(conn, u, "reset")
+    return {"message": "If an account exists for this email, a reset code was sent"}
+
+
+@app.post("/api/reset-password")
+def reset_password(d: ResetPasswordIn, request: Request):
+    """Check the reset code, set the new password, log out every old session,
+    and return a fresh token (the user is logged in straight away)."""
+    limit_ip(request)
+    email = d.email.lower()
+    check_password_rules(d.new_password, email)
+    with get_db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if not u or not u["verified"]:
+            raise HTTPException(400, "This code has expired or is invalid. Please request a new one.")
+        consume_otp(conn, u, d.otp.strip(), "reset")
+        pw = bcrypt.hashpw(d.new_password.encode(), bcrypt.gensalt()).decode()
+        conn.execute(
+            """UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL,
+                                token_version = token_version + 1 WHERE id=?""",
+            (pw, u["id"]),
+        )
+        conn.commit()
+        u = conn.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
     return {"token": make_token(u)}
 
 
@@ -515,6 +603,75 @@ ROAD_EXPOSURE = {
 }
 # Smallest road factor any edge can get (unknown road types use 1.0).
 MIN_ROAD_FACTOR = min(min(ROAD_EXPOSURE.values()), 1.0)
+
+
+# ---------- Crowd hazard reports ----------
+# kind: (label, extra exposure penalty, hours until the report expires)
+# A road near a report costs length * (...) * (1 + penalty) in the healthiest route.
+HAZARD_TYPES = {
+    "smoke": ("Smoke / burning", 1.5, 6),
+    "dust": ("Heavy dust", 1.0, 6),
+    "flooding": ("Flooded road", 3.0, 12),
+    "construction": ("Construction", 0.8, 72),
+    "traffic_jam": ("Traffic jam (fumes)", 0.6, 2),
+    "accident": ("Accident", 1.0, 3),
+    "other": ("Other hazard", 0.5, 6),
+}
+HAZARD_RADIUS_M = 150          # a report affects roads within ~150 m
+HAZARD_MAX_PER_ROUTE = 2000    # safety cap on reports loaded for one route search
+_hazard_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600)  # new reports per user per hour
+
+
+def load_active_hazards(bbox: tuple) -> list[dict]:
+    """Unexpired reports inside (west, south, east, north), padded by the hazard radius.
+
+    Uses idx_hazards_lat_lon. Time: O(log N + k) for k reports in the box."""
+    pad = 0.002  # ~200 m, so a report just outside the box still counts
+    west, south, east, north = bbox
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT id, kind, lat, lon FROM hazard_reports
+               WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND expires_at > ?
+               LIMIT ?""",
+            (south - pad, north + pad, west - pad, east + pad, time.time(), HAZARD_MAX_PER_ROUTE),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+class HazardLookup:
+    """Answers "how much extra exposure does this road segment have?" during A*.
+
+    Reports are put in our SpatialGrid once (O(H)). Each edge is checked by its
+    midpoint (O(1) cells + few reports) and the answer is memoised, because A*
+    and the path totals look at the same edges several times.
+    Several reports at one spot do NOT stack: the edge takes the largest penalty,
+    so spamming reports cannot make a road infinitely expensive.
+    """
+
+    def __init__(self, graph, hazards: list[dict]) -> None:
+        self.graph = graph
+        self.grid = SpatialGrid()
+        for h in hazards:
+            self.grid.insert(h["lat"], h["lon"], h)
+        self._memo: dict = {}
+
+    def edge(self, u, v) -> tuple[float, tuple]:
+        """Return (penalty, ids of nearby reports) for edge u->v."""
+        key = (u, v)
+        hit = self._memo.get(key)
+        if hit is not None:
+            return hit
+        result = (0.0, ())
+        if len(self.grid):
+            a, b = self.graph.nodes[u], self.graph.nodes[v]
+            near = self.grid.query_radius((a["y"] + b["y"]) / 2, (a["x"] + b["x"]) / 2, HAZARD_RADIUS_M)
+            if near:
+                result = (
+                    max(HAZARD_TYPES.get(h["kind"], HAZARD_TYPES["other"])[1] for _, h in near),
+                    tuple(h["id"] for _, h in near),
+                )
+        self._memo[key] = result
+        return result
 
 
 def aqi_category(aqi):
@@ -620,19 +777,22 @@ def edge_road_factor(attrs: dict) -> float:
     return ROAD_EXPOSURE.get(str(hw), 1.0)
 
 
-def path_geometry_and_totals(graph, path: list, env_risk: float) -> tuple[list[list[float]], float, float]:
-    """Extract polyline coordinates, total meters, and exposure score along a path."""
+def path_geometry_and_totals(graph, path: list, exposure_w, hazards: "HazardLookup") -> tuple:
+    """Polyline coordinates, total meters, exposure score, and number of
+    different hazard reports near the path. Time: O(path length)."""
     if not path:
-        return [], 0.0, 0.0
+        return [], 0.0, 0.0, 0
     coords: list[list[float]] = []
     total_m = 0.0
     total_exposure = 0.0
+    hazard_ids: set = set()
     for i in range(len(path) - 1):
         u, v = path[i], path[i + 1]
         best_attrs = min(graph[u][v].values(), key=lambda d: float(d.get("length", 1.0)))
         length_m = float(best_attrs.get("length", 1.0))
         total_m += length_m
-        total_exposure += length_m * (1.0 + env_risk * edge_road_factor(best_attrs))
+        total_exposure += exposure_w(u, v, best_attrs)
+        hazard_ids.update(hazards.edge(u, v)[1])
 
         geom = best_attrs.get("geometry")
         if geom is not None:
@@ -650,7 +810,7 @@ def path_geometry_and_totals(graph, path: list, env_risk: float) -> tuple[list[l
     if not coords and len(path) == 1:
         nd = graph.nodes[path[0]]
         coords = [[float(nd["y"]), float(nd["x"])]]
-    return coords, round(total_m, 1), round(total_exposure, 1)
+    return coords, round(total_m, 1), round(total_exposure, 1), len(hazard_ids)
 
 
 def route_bbox(start_lat: float, start_lon: float, dest_lat: float, dest_lon: float) -> tuple:
@@ -736,7 +896,8 @@ def load_road_graph(bbox: tuple, mode: str, ip: str = "unknown"):
     return graph, "download"
 
 
-def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: float) -> dict:
+def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: float,
+                   hazard_list: list[dict] | None = None) -> dict:
     """CPU-heavy part of /api/route (nearest nodes + three A* runs).
 
     Runs in a worker thread so it does not freeze other requests
@@ -744,13 +905,16 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
     """
     start_node = nearest_node(graph, start_lat, start_lon)
     dest_node = nearest_node(graph, dest_lat, dest_lon)
+    hazards = HazardLookup(graph, hazard_list or [])
 
     def length_w(_u, _v, attrs):
         return float(attrs.get("length", 1.0))
 
-    def exposure_w(_u, _v, attrs):
+    def exposure_w(u, v, attrs):
+        # Hazard penalty only ever INCREASES the cost (factor >= 1), so the
+        # scaled heuristic below stays admissible and the route stays optimal.
         length_m = float(attrs.get("length", 1.0))
-        return length_m * (1.0 + env_risk * edge_road_factor(attrs))
+        return length_m * (1.0 + env_risk * edge_road_factor(attrs)) * (1.0 + hazards.edge(u, v)[0])
 
     t0 = time.perf_counter()
     own_path, _, explored = astar_route(graph, start_node, dest_node, length_w)
@@ -775,13 +939,25 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
         graph, start_node, dest_node, exposure_w, heuristic_scale=health_scale
     )
 
-    shortest_coords, shortest_m, shortest_exp = path_geometry_and_totals(graph, own_path, env_risk)
-    health_coords, health_m, health_exp = path_geometry_and_totals(graph, health_path, env_risk)
-    _, nx_m, _ = path_geometry_and_totals(graph, nx_path, env_risk)
+    shortest_coords, shortest_m, shortest_exp, shortest_hz = path_geometry_and_totals(
+        graph, own_path, exposure_w, hazards
+    )
+    health_coords, health_m, health_exp, health_hz = path_geometry_and_totals(
+        graph, health_path, exposure_w, hazards
+    )
+    nx_m = sum(  # library path length, only for the "distances_match" check
+        min(float(d.get("length", 1.0)) for d in graph[u][v].values()) for u, v in zip(nx_path, nx_path[1:])
+    )
 
     return {
-        "shortest": {"coords": shortest_coords, "distance_m": shortest_m, "exposure_score": shortest_exp},
-        "healthiest": {"coords": health_coords, "distance_m": health_m, "exposure_score": health_exp},
+        "shortest": {
+            "coords": shortest_coords, "distance_m": shortest_m,
+            "exposure_score": shortest_exp, "hazards_near": shortest_hz,
+        },
+        "healthiest": {
+            "coords": health_coords, "distance_m": health_m,
+            "exposure_score": health_exp, "hazards_near": health_hz,
+        },
         "dsa": {
             "own_astar_ms": own_ms,
             "nx_astar_ms": nx_ms,
@@ -790,6 +966,7 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
             "distances_match": abs(shortest_m - nx_m) < 1.0,
             "graph_nodes": graph.number_of_nodes(),
             "graph_edges": graph.number_of_edges(),
+            "hazards_considered": len(hazards.grid),
         },
     }
 
@@ -835,9 +1012,10 @@ async def plan_route(
         raise HTTPException(502, "Could not download the road map right now. Please try again in a minute.")
 
     env_risk = compute_env_risk(cond)
+    hazard_list = await asyncio.to_thread(load_active_hazards, bbox)
     try:
         result = await asyncio.to_thread(
-            compute_routes, graph, start_lat, start_lon, dest_lat, dest_lon, env_risk
+            compute_routes, graph, start_lat, start_lon, dest_lat, dest_lon, env_risk, hazard_list
         )
     except (ValueError, nx.NetworkXNoPath):
         raise HTTPException(404, "No road path found between these points. Try picking points on or near a road.")
@@ -861,14 +1039,13 @@ async def plan_route(
 
 @app.get("/api/routes")
 def list_saved_routes(user=Depends(current_user)):
-    conn = db()
-    rows = conn.execute(
-        """SELECT id, name, mode, strategy, start_lat, start_lon, dest_lat, dest_lon,
-                  distance_m, exposure_score, created_at
-           FROM saved_routes WHERE user_id=? ORDER BY created_at DESC LIMIT 20""",
-        (user["id"],),
-    ).fetchall()
-    conn.close()
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT id, name, mode, strategy, start_lat, start_lon, dest_lat, dest_lon,
+                      distance_m, exposure_score, created_at
+               FROM saved_routes WHERE user_id=? ORDER BY created_at DESC LIMIT 20""",
+            (user["id"],),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -880,20 +1057,19 @@ def save_route(d: SavedRouteIn, user=Depends(current_user)):
         raise HTTPException(400, "Invalid strategy")
     name = d.name.strip()[:80] or f"Saved {d.strategy} route"
     now = time.time()
-    conn = db()
-    cur = conn.execute(
-        """INSERT INTO saved_routes(
-               user_id, name, mode, strategy, start_lat, start_lon,
-               dest_lat, dest_lon, distance_m, exposure_score, created_at
-           ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            user["id"], name, d.mode, d.strategy, d.start_lat, d.start_lon,
-            d.dest_lat, d.dest_lon, d.distance_m, d.exposure_score, now,
-        ),
-    )
-    conn.commit()
-    route_id = cur.lastrowid
-    conn.close()
+    with get_db() as conn:
+        cur = conn.execute(
+            """INSERT INTO saved_routes(
+                   user_id, name, mode, strategy, start_lat, start_lon,
+                   dest_lat, dest_lon, distance_m, exposure_score, created_at
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                user["id"], name, d.mode, d.strategy, d.start_lat, d.start_lon,
+                d.dest_lat, d.dest_lon, d.distance_m, d.exposure_score, now,
+            ),
+        )
+        conn.commit()
+        route_id = cur.lastrowid
     return {
         "id": route_id,
         "name": name,
@@ -911,14 +1087,110 @@ def save_route(d: SavedRouteIn, user=Depends(current_user)):
 
 @app.delete("/api/routes/{route_id}")
 def delete_saved_route(route_id: int, user=Depends(current_user)):
-    conn = db()
-    cur = conn.execute(
-        "DELETE FROM saved_routes WHERE id=? AND user_id=?",
-        (route_id, user["id"]),
-    )
-    conn.commit()
-    deleted = cur.rowcount
-    conn.close()
+    with get_db() as conn:
+        cur = conn.execute(
+            "DELETE FROM saved_routes WHERE id=? AND user_id=?",
+            (route_id, user["id"]),
+        )
+        conn.commit()
+        deleted = cur.rowcount
     if not deleted:
         raise HTTPException(404, "Saved route not found")
+    return {"ok": True}
+
+
+# ---------- Crowd hazard report endpoints ----------
+HAZARD_COLUMNS = "id, kind, note, lat, lon, created_at, expires_at"
+
+
+def hazard_out(row) -> dict:
+    d = dict(row)
+    d["label"] = HAZARD_TYPES.get(d["kind"], HAZARD_TYPES["other"])[0]
+    return d
+
+
+@app.get("/api/hazard-types")
+def hazard_types():
+    """The kinds of hazard a user can report (for the report form's dropdown)."""
+    return [
+        {"kind": k, "label": label, "penalty": penalty, "hours": hours}
+        for k, (label, penalty, hours) in HAZARD_TYPES.items()
+    ]
+
+
+@app.get("/api/hazards")
+def list_hazards(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    radius_km: float = Query(5.0, gt=0, le=20),
+):
+    """Unexpired reports within radius_km of a point, nearest first (max 200).
+
+    Public, like /conditions. Step 1: the lat/lon index narrows to a square
+    box in SQL. Step 2: our SpatialGrid keeps only points inside the circle
+    and sorts them by distance. Reporter identity is never returned."""
+    dlat = radius_km / 111.32
+    dlon = radius_km / (111.32 * max(0.01, math.cos(math.radians(lat))))
+    with get_db() as conn:
+        rows = conn.execute(
+            f"""SELECT {HAZARD_COLUMNS} FROM hazard_reports
+                WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND expires_at > ?
+                LIMIT ?""",
+            (lat - dlat, lat + dlat, lon - dlon, lon + dlon, time.time(), HAZARD_MAX_PER_ROUTE),
+        ).fetchall()
+    grid = SpatialGrid(cell_deg=0.01)
+    for r in rows:
+        grid.insert(r["lat"], r["lon"], r)
+    out = []
+    for dist, r in grid.query_radius(lat, lon, radius_km * 1000)[:200]:
+        item = hazard_out(r)
+        item["distance_m"] = round(dist)
+        out.append(item)
+    return out
+
+
+@app.get("/api/hazards/mine")
+def my_hazards(user=Depends(current_user)):
+    """The logged-in user's own unexpired reports, newest first (so they can delete them)."""
+    with get_db() as conn:
+        rows = conn.execute(
+            f"""SELECT {HAZARD_COLUMNS} FROM hazard_reports
+                WHERE user_id=? AND expires_at > ? ORDER BY created_at DESC LIMIT 50""",
+            (user["id"], time.time()),
+        ).fetchall()
+    return [hazard_out(r) for r in rows]
+
+
+@app.post("/api/hazards")
+def report_hazard(d: HazardIn, user=Depends(current_user)):
+    """Report a hazard at a point. It expires automatically after the kind's hours."""
+    if d.kind not in HAZARD_TYPES:
+        raise HTTPException(400, f"Unknown hazard type. Use one of: {', '.join(HAZARD_TYPES)}")
+    if _hazard_limiter.hit(user["id"]):
+        raise HTTPException(429, "You've reported a lot of hazards in the last hour. Please try again later.")
+    now = time.time()
+    expires = now + HAZARD_TYPES[d.kind][2] * 3600
+    with get_db() as conn:
+        conn.execute("DELETE FROM hazard_reports WHERE expires_at <= ?", (now,))  # tidy up old rows
+        cur = conn.execute(
+            """INSERT INTO hazard_reports(user_id, kind, note, lat, lon, created_at, expires_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (user["id"], d.kind, d.note.strip(), d.lat, d.lon, now, expires),
+        )
+        conn.commit()
+        row = conn.execute(
+            f"SELECT {HAZARD_COLUMNS} FROM hazard_reports WHERE id=?", (cur.lastrowid,)
+        ).fetchone()
+    return hazard_out(row)
+
+
+@app.delete("/api/hazards/{hazard_id}")
+def delete_hazard(hazard_id: int, user=Depends(current_user)):
+    """Remove one of YOUR reports (e.g. the road is clear again)."""
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM hazard_reports WHERE id=? AND user_id=?", (hazard_id, user["id"]))
+        conn.commit()
+        deleted = cur.rowcount
+    if not deleted:
+        raise HTTPException(404, "Hazard report not found")
     return {"ok": True}

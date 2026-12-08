@@ -354,7 +354,7 @@ function Login() {
     <AuthCard
       title="Welcome back"
       subtitle="Log in to your account."
-      footer={<>New here? <Link to="/signup">Create an account</Link></>}
+      footer={<>New here? <Link to="/signup">Create an account</Link> · <Link to="/forgot">Forgot password?</Link></>}
     >
       <form onSubmit={submit}>
         {err && <div className="alert alert-error">{err}</div>}
@@ -364,6 +364,74 @@ function Login() {
           {busy ? "Logging in..." : "Log in"}
         </button>
       </form>
+    </AuthCard>
+  );
+}
+
+/* Placeholder UI (plain form, no styling work yet): forgot password in two steps. */
+function ForgotPassword() {
+  const nav = useNavigate();
+  const { signIn } = useAuth();
+  const [step, setStep] = useState(1);
+  const [f, setF] = useState({ email: "", otp: "", new_password: "" });
+  const [err, setErr] = useState("");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const sendCode = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try {
+      const d = await api("/forgot-password", "POST", { email: f.email });
+      setInfo(d.message);
+      setStep(2);
+    } catch (x) {
+      setErr(x.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try {
+      const d = await api("/reset-password", "POST", f);
+      await signIn(d.token);
+      nav("/dashboard");
+    } catch (x) {
+      setErr(x.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthCard
+      title="Reset your password"
+      subtitle={step === 1 ? "We'll email you a 6-digit code." : "Enter the code and your new password."}
+      footer={<>Remembered it? <Link to="/login">Log in</Link></>}
+    >
+      {err && <div className="alert alert-error">{err}</div>}
+      {info && step === 2 && <div className="alert alert-ok">{info}</div>}
+      {step === 1 ? (
+        <form onSubmit={sendCode}>
+          <Field label="Email" type="email" value={f.email} onChange={set("email")} placeholder="you@example.com" required />
+          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "Sending..." : "Send code"}</button>
+        </form>
+      ) : (
+        <form onSubmit={reset}>
+          <Field label="Code" inputMode="numeric" maxLength={6} value={f.otp} onChange={set("otp")} placeholder="123456" required />
+          <Field label="New password" type="password" value={f.new_password} onChange={set("new_password")} placeholder="At least 8 characters" autoComplete="new-password" required />
+          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "Saving..." : "Set new password"}</button>
+          <button type="button" className="btn btn-ghost btn-block" onClick={() => { setStep(1); setInfo(""); }}>
+            Use a different email / resend
+          </button>
+        </form>
+      )}
     </AuthCard>
   );
 }
@@ -656,6 +724,11 @@ function RouteResults({ data, mode, selected, onSelect, onSave }) {
           </button>
         </div>
       )}
+      {(h.hazards_near > 0 || s.hazards_near > 0) && (
+        <p className="muted small">
+          ⚠️ Reported hazards near the route: healthier {h.hazards_near ?? 0}, shortest {s.hazards_near ?? 0}.
+        </p>
+      )}
 
       <div className="save-row">
         <input
@@ -735,6 +808,86 @@ function SavedRoutes({ routes, err, onLoad, onDelete }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/* Placeholder UI for crowd hazard reports (plain list + form; map markers come later). */
+function HazardsCard({ point }) {
+  const [types, setTypes] = useState([]);
+  const [nearby, setNearby] = useState([]);
+  const [mine, setMine] = useState([]);
+  const [kind, setKind] = useState("smoke");
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState(null);
+
+  const load = async () => {
+    try {
+      const qs = new URLSearchParams({ lat: String(point.lat), lon: String(point.lng), radius_km: "5" });
+      const [n, m] = await Promise.all([api(`/hazards?${qs.toString()}`), api("/hazards/mine")]);
+      setNearby(n);
+      setMine(m);
+    } catch (x) {
+      setMsg({ type: "error", text: x.message });
+    }
+  };
+  useEffect(() => { api("/hazard-types").then(setTypes).catch(() => {}); }, []);
+  useEffect(() => { load(); }, [point.lat, point.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const report = async () => {
+    try {
+      await api("/hazards", "POST", { kind, note, lat: point.lat, lon: point.lng });
+      setNote("");
+      setMsg({ type: "ok", text: "Thanks! Healthier routes will now avoid this spot." });
+      load();
+    } catch (x) {
+      setMsg({ type: "error", text: x.message });
+    }
+  };
+
+  const remove = async (id) => {
+    try {
+      await api(`/hazards/${id}`, "DELETE");
+      load();
+    } catch (x) {
+      setMsg({ type: "error", text: x.message });
+    }
+  };
+
+  const mineIds = new Set(mine.map((h) => h.id));
+  return (
+    <details className="card side-card">
+      <summary>Hazard reports ({nearby.length} within 5 km)</summary>
+      {msg && <div className={`alert alert-${msg.type}`}>{msg.text}</div>}
+      <p className="muted small">Report a problem at the {point.isStart ? "A pin" : "city centre (set pin A to choose a spot)"}.</p>
+      <div className="save-row">
+        <select className="select" value={kind} onChange={(e) => setKind(e.target.value)}>
+          {types.map((t) => <option key={t.kind} value={t.kind}>{t.label} ({t.hours} h)</option>)}
+        </select>
+      </div>
+      <div className="save-row">
+        <input className="select" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" maxLength={200} />
+        <button type="button" className="btn btn-outline" onClick={report}>Report</button>
+      </div>
+      {nearby.length === 0 ? (
+        <p className="muted small">No active reports nearby.</p>
+      ) : (
+        <ul className="saved-list">
+          {nearby.map((h) => (
+            <li className="saved-item" key={h.id}>
+              <div className="saved-text">
+                <strong>{h.label}</strong>
+                <span className="muted small">
+                  {fmtMeters(h.distance_m)} away{h.note ? ` · ${h.note}` : ""}
+                </span>
+              </div>
+              {mineIds.has(h.id) && (
+                <button type="button" className="btn btn-ghost btn-sm" aria-label="Delete my report" onClick={() => remove(h.id)}>✕</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 
@@ -1044,6 +1197,8 @@ function Dashboard() {
 
           <SavedRoutes routes={savedRoutes} err={routesErr} onLoad={showSaved} onDelete={deleteSaved} />
 
+          <HazardsCard point={start ? { lat: start.lat, lng: start.lng, isStart: true } : { lat: place.lat, lng: place.lon, isStart: false }} />
+
           <details className="card side-card account">
             <summary>Your account</summary>
             <dl className="details">
@@ -1070,6 +1225,7 @@ export default function App() {
             <Route path="/signup" element={<GuestOnly><Signup /></GuestOnly>} />
             <Route path="/verify" element={<GuestOnly><Verify /></GuestOnly>} />
             <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+            <Route path="/forgot" element={<GuestOnly><ForgotPassword /></GuestOnly>} />
             <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

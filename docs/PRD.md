@@ -22,7 +22,8 @@ Authentication, signup, email OTP, login, dashboard page. (Deadline was 2pm on 2
 | Own A* with a binary heap, compared to the library | Code written (`backend/dsa.py`: `MinHeap`, `astar_route` vs `nx.astar_path`), unit-tested |
 | Exposure-weighted routes (cost = distance x risk from air/weather) | Code written (`healthiest` vs `shortest` in `GET /api/route`), unit-tested |
 | Caching (own LRU), saved routes per user, DB indexes | Code written (`LRUCache` + `saved_routes` + `idx_saved_routes_user`), unit-tested |
-| Crowd hazard reports | Not started (stretch) |
+| Crowd hazard reports | Backend code written + offline-tested (`/api/hazards*`, own `SpatialGrid`, avoided by the healthiest route). Placeholder UI card. |
+| Forgot password (email code) | Backend code written + offline-tested (`/api/forgot-password`, `/api/reset-password`). Placeholder `/forgot` page. |
 | LLM chat agent + MCP tools | Not started (stretch, built last) |
 | Docker Compose, deployment, rate limiting | Not started |
 | Tests, README, architecture diagram, demo script | Not started |
