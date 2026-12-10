@@ -30,6 +30,12 @@ Python 3.12 + FastAPI + SQLite (backend), React + Vite (frontend), JWT auth with
 7. Work in small steps. After each working step, suggest `git add .`, a commit, and `git push`. Check `git status` first.
 8. Verify before assuming. Read the actual file or run the command instead of guessing.
 
+## Environment Variables & Secrets
+- NEVER read, inspect, print, or modify `.env` or `.env.*` files (except `.env.example`).
+- NEVER run shell commands that dump environment variables (`env`, `printenv`, `echo $VAR`, or Python one-liners inspecting `os.environ`).
+- When adding, renaming, or removing environment variables, update `.env.example` with safe placeholder values and document the variable names in `docs/SCHEMA.md`, then tell me to update my local `.env` manually.
+- Verify that `.env` and `.env.*` (excluding `.env.example`) remain listed in `.gitignore` before staging or committing any changes.
+
 ## How to talk to the user (standing preferences)
 - Beginner-friendly. Explain jargon simply.
 - For EVERY terminal command, explain what each word and flag does.
