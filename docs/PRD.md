@@ -39,6 +39,6 @@ Authentication, signup, email OTP, login, dashboard page. (Deadline was 2pm on 2
 - Native mobile app
 
 ## Constraints
-- Deadline: end of December 2026
+- Deadline: 16 December 2026
 - Use a SMALL area for the road graph (big cities load slowly)
 - Open-Meteo is free with no key. Attribution to Open-Meteo and CAMS is required.

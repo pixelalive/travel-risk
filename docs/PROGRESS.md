@@ -35,6 +35,12 @@ The user asked to set testing aside and finish the necessary backend features fi
 - Placeholder UI: `/forgot` page (link on the login page), "Hazard reports" card on `/dashboard` (report at pin A, list within 5 km, delete own), hazard count line under the route cards. Lint + build pass.
 - Offline checks (throwaway DB copy, not the real `app.db`): 24/24 pass, including `SpatialGrid` vs brute force (200 queries), the full reset flow, all hazard endpoints, and healthiest A* with hazards = Dijkstra optimum.
 
+### 2026-12-10: responsive layout (build passes, NOT browser-tested)
+- Removed the fixed max-widths (1100/1320 px) that left empty side gaps on wide screens; navbar, landing features, and dashboard now fill the window with a `--gutter` side padding (`clamp(12px, 3vw, 40px)`) in `frontend/src/index.css`.
+- Planner side panel scales (`clamp(320px, 28vw, 440px)`); grids use `minmax(min(Npx, 100%), 1fr)` so they never overflow narrow phones; nav, button rows and save row wrap; new `max-width: 480px` phone rules; `overflow-x: hidden` stops sideways scrolling.
+- Added `.env.*` (with `!.env.example`) to `.gitignore`; new "Environment Variables & Secrets" rules in `AGENTS.md`.
+- Note: `frontend/src/App.css` is leftover Vite template CSS and is not imported anywhere.
+
 ## Time complexity summary (DSA)
 | Structure / algorithm | Where | Time | Space |
 |---|---|---|---|
