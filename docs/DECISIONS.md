@@ -36,6 +36,12 @@
 - **Scope rule (user, 2026-12-07):** build only the necessary backend features now. Extra security and UI polish come later and are listed in `PROGRESS.md` > Backlog. New UI for new features is a plain placeholder only.
 - **LLM agent + MCP not built yet.** It needs new dependencies (`anthropic`, `mcp`) and an API key, so it waits for the user's go-ahead.
 
+- **Full UI redesign (user request, 2026-12-10).** The old UI was scrapped. Choices made by the user: a Three.js 3D scene, a light + dark theme toggle (follows the device until the user picks one, saved in `localStorage`), and the code split into files (`src/lib/`, `src/components/`, `src/pages/`). Pages: Home, Log in, Sign up, Verify, Forgot password, Plan a trip (`/dashboard`), Saved routes (`/saved`), Hazards (`/hazards`), Profile (`/profile`), Privacy (`/privacy`), and a real 404. **Not built, by the user's choice:** an About / How it works page and a separate Data sources page (attribution stays in the footer and next to the data, per rule 5).
+- **`three` (plain three.js, v0.187) is the only new dependency.** The user picked "Three.js 3D scene". We use plain `three` without `@react-three/fiber` (one dependency instead of two, and one less concept to learn). `Scene3D.jsx` is lazy-loaded with `React.lazy`, so its ~135 KB (gzipped) download only happens on pages that show the globe (Home, auth pages, 404). It pauses when off screen or in a hidden tab, uses fewer points on phones, draws one still frame when the OS asks for reduced motion, and falls back to a CSS glow when WebGL is not available.
+- **The other "3D" effects are CSS only**: `TiltCard` (cards tilt toward the mouse, only on devices with a mouse), `perspective` / `translateZ` depth, and "press" buttons with a solid edge. No animation library.
+- **Dark map tiles use a CSS filter** (`invert + hue-rotate` on `.leaflet-tile-pane`) instead of a second tile provider: no new service, key or attribution needed.
+- **Not chosen: MapLibre GL 3D map** (tilted map with 3D buildings). It would mean rewriting the not-yet-browser-tested Leaflet map code.
+
 ## Rejected or avoided (do not re-suggest)
 - **Next.js:** adds many new concepts, and SSR is not needed here. React + Vite is simpler.
 - **Python 3.14 (system) for the project:** too new. `osmnx` and its dependencies may lag. Use the 3.12 venv.

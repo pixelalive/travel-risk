@@ -35,11 +35,16 @@ The user asked to set testing aside and finish the necessary backend features fi
 - Placeholder UI: `/forgot` page (link on the login page), "Hazard reports" card on `/dashboard` (report at pin A, list within 5 km, delete own), hazard count line under the route cards. Lint + build pass.
 - Offline checks (throwaway DB copy, not the real `app.db`): 24/24 pass, including `SpatialGrid` vs brute force (200 queries), the full reset flow, all hazard endpoints, and healthiest A* with hazards = Dijkstra optimum.
 
-### 2026-12-10: responsive layout (build passes, NOT browser-tested)
-- Removed the fixed max-widths (1100/1320 px) that left empty side gaps on wide screens; navbar, landing features, and dashboard now fill the window with a `--gutter` side padding (`clamp(12px, 3vw, 40px)`) in `frontend/src/index.css`.
-- Planner side panel scales (`clamp(320px, 28vw, 440px)`); grids use `minmax(min(Npx, 100%), 1fr)` so they never overflow narrow phones; nav, button rows and save row wrap; new `max-width: 480px` phone rules; `overflow-x: hidden` stops sideways scrolling.
+### 2026-12-10: new UI (build + lint pass, screenshot-checked with FAKE data, NOT tested against the real backend)
 - Added `.env.*` (with `!.env.example`) to `.gitignore`; new "Environment Variables & Secrets" rules in `AGENTS.md`.
-- Note: `frontend/src/App.css` is leftover Vite template CSS and is not imported anywhere.
+- **Old UI scrapped and rebuilt** (see `DECISIONS.md`). The 1,236-line `App.jsx` was split into:
+  - `src/lib/`: `api.js` (backend calls), `auth.jsx` (login state + route guards), `theme.jsx` (light/dark), `format.js` (constants + formatters)
+  - `src/components/`: `Navbar`, `Footer`, `ui.jsx` (`TiltCard`, `AuthLayout`, `Field`, `Alert`, `Attribution`, lazy `Scene`), `Scene3D` (three.js globe), `maps.jsx` (`TripMap`, `HazardMap`, auto-resize), `ConditionsCard`, `RouteResults`
+  - `src/pages/`: `Home`, `Auth` (log in, sign up, verify, forgot), `Planner`, `SavedRoutes`, `Hazards`, `Profile`, `Static` (privacy + 404)
+  - one stylesheet `src/styles.css` (old `index.css` and unused `App.css` deleted)
+- Backend calls and planner logic are unchanged. Only the backend endpoints that already exist are used.
+- New: hazard markers on a real map (from the Backlog), saved routes as cards with a Drive/Walk filter ("Show on map" opens the planner and re-runs the search), profile with counts + theme switch + "log out all devices", swap A/B button, a page title per page, a skip-to-content link, a phone menu (below 1080 px), and layouts for phones, tablets, landscape phones and big screens.
+- **Checked on 2026-12-10:** headless Firefox screenshots at 1440x900 and 390x844 of Home (light + dark), Log in, Plan a trip, Saved routes, Hazards (dark) and Profile, using FAKE API data in a throwaway test copy. The globe is drawn (verified by reading the canvas pixels).
 
 ## Time complexity summary (DSA)
 | Structure / algorithm | Where | Time | Space |
@@ -55,6 +60,7 @@ The user asked to set testing aside and finish the necessary backend features fi
 ## Active Troubleshooting
 - **Lahore map not downloaded yet.** Public Overpass servers were failing all session on 2026-12-07: overpass-api.de 502 Bad Gateway for ~50 min; kumi.systems, private.coffee, maps.mail.ru and openstreetmap.ru also failed. `prepare_graphs.py` was stopped by request; `backend/graphs/` does not exist. Some pieces are cached in `backend/cache/` (~20 MB), so a re-run resumes. Until the file exists, Lahore routes still download live and may be very slow or fail with "Could not download the road map right now".
 - **"My location" inaccurate on desktop** is expected (no GPS, Wi-Fi/IP guess). The UI shows an accuracy circle and asks the user to drag pin A. Not yet browser-checked.
+- **New UI not yet tested with the real backend.** Check every page against the running backend (see Next steps 3). Known small things: `npm run build` warns that the three.js chunk is over 500 KB (it is lazy-loaded, so this is expected); oxlint shows 3 harmless warnings in `src/lib/auth.jsx` and `src/lib/theme.jsx`.
 - **After restarting uvicorn with the new code, everyone is logged out once** (new token format) and old unused OTPs stop working (new HMAC format); use "Resend code". Expected, not a bug.
 
 ## Next steps (in this order)
@@ -64,6 +70,7 @@ The user asked to set testing aside and finish the necessary backend features fi
    - Auth: sign up with a real address (`name+t1@gmail.com`), code arrives (check Spam); wrong code shows "N attempts left"; "Resend in 60s" countdown; log in, log out, log back in; 5 wrong passwords show the 15-min lock message.
    - Dashboard: click A then B in Lahore, Find routes, Healthier vs Shortest cards and lines, drag pins, Drive/Walk, "My location" pans the map, save / Show / delete a saved route, "More details" and "Technical details" open, city dropdown moves the map.
    - Swagger (`http://127.0.0.1:8000/docs`): `/api/route` gives 429 after 20 quick calls.
+   - New UI (2026-12-10): theme toggle (navbar + Profile), phone menu, globe on Home / auth pages / 404, Saved routes "Show on map", Hazards map (click to move the pin, markers, radius dropdown, delete own), Profile counts and "Log out all devices", Privacy page, an unknown URL shows the 404 page. Try a phone with F12 > Ctrl+Shift+M.
    - New (session 2): Forgot password (`/forgot`: code arrives, wrong code shows attempts left, new password logs in, old tab is logged out). Hazards: report at pin A, it appears in the list, delete it, a flood report on the healthier line makes the next search pick a different line.
 4. Fix whatever the tests find, then make a normal (non-WIP) commit and push.
 5. Decide on the LLM agent + MCP (needs `anthropic` + `mcp` packages and an API key; ask the user first).
@@ -81,7 +88,7 @@ The user asked to set testing aside and finish the necessary backend features fi
 - HTTPS + secure headers (HSTS, CSP) at deployment.
 
 **Features / infrastructure:**
-- Real UI for hazards: markers on the map, click the map to report, colours by kind.
+- Hazards UI: markers + click-to-report are DONE (2026-12-10). Still open: different marker colours by kind, and showing hazard markers on the trip planner map too.
 - LLM chat agent + MCP tools (stretch, cut first).
 - Docker/Podman Compose, deployment.
 - Automated test suite (turn the offline checks into `unittest` files), README, architecture diagram, demo script.
