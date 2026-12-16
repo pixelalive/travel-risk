@@ -25,16 +25,72 @@ export const LANDMARKS = [
   { name: "Jilani Park", lat: 31.5393, lon: 74.333 },
 ];
 
+// Same keys as PLACE_CATEGORIES in backend/places.py (used until /api/place-categories answers).
 export const FALLBACK_CATEGORIES = [
-  { key: "food", label: "Food" },
-  { key: "cafe", label: "Cafes & desserts" },
-  { key: "park", label: "Parks" },
-  { key: "mosque", label: "Mosques" },
-  { key: "shopping", label: "Shopping" },
-  { key: "sights", label: "History & sights" },
-  { key: "museum", label: "Museums" },
-  { key: "cinema", label: "Cinemas" },
+  { key: "restaurant", label: "Restaurants", group: "Food & drink" },
+  { key: "food", label: "Fast food", group: "Food & drink" },
+  { key: "cafe", label: "Cafes & desserts", group: "Food & drink" },
+  { key: "shopping", label: "Shopping", group: "Food & drink" },
+  { key: "park", label: "Parks & gardens", group: "Outdoors & sport" },
+  { key: "sports", label: "Sports & stadiums", group: "Outdoors & sport" },
+  { key: "gym", label: "Gyms", group: "Outdoors & sport" },
+  { key: "family", label: "Family fun", group: "Outdoors & sport" },
+  { key: "mosque", label: "Mosques", group: "Culture" },
+  { key: "sights", label: "History & sights", group: "Culture" },
+  { key: "museum", label: "Museums", group: "Culture" },
+  { key: "cinema", label: "Cinemas", group: "Culture" },
+  { key: "library", label: "Libraries", group: "Culture" },
+  { key: "fuel", label: "Petrol stations", group: "Practical" },
+  { key: "pharmacy", label: "Pharmacies", group: "Practical" },
+  { key: "hospital", label: "Hospitals", group: "Practical" },
 ];
+
+export const CATEGORY_ICONS = {
+  restaurant: "🍽️",
+  food: "🍔",
+  cafe: "☕",
+  shopping: "🛍️",
+  park: "🌳",
+  sports: "🏟️",
+  gym: "🏋️",
+  family: "🎡",
+  mosque: "🕌",
+  sights: "🏛️",
+  museum: "🖼️",
+  cinema: "🎬",
+  library: "📚",
+  fuel: "⛽",
+  pharmacy: "💊",
+  hospital: "🏥",
+};
+
+// Hazard kinds from the backend's HAZARD_TYPES, with a colour and icon for the map.
+export const HAZARD_STYLE = {
+  accident: { icon: "💥", color: "#f43f5e" },
+  flooding: { icon: "🌊", color: "#38bdf8" },
+  smoke: { icon: "🔥", color: "#f97316" },
+  dust: { icon: "🌫️", color: "#d6b370" },
+  construction: { icon: "🚧", color: "#facc15" },
+  traffic_jam: { icon: "🚗", color: "#fb7185" },
+  other: { icon: "⚠️", color: "#a1a1aa" },
+};
+export const hazardStyle = (kind) => HAZARD_STYLE[kind] ?? HAZARD_STYLE.other;
+
+export function timeAgo(unixSeconds) {
+  const s = Math.max(0, Date.now() / 1000 - unixSeconds);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(unixSeconds * 1000).toLocaleDateString();
+}
+
+export function timeLeft(unixSeconds) {
+  const s = unixSeconds - Date.now() / 1000;
+  if (s <= 0) return "expired";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min left`;
+  return `${Math.round(s / 3600)} h left`;
+}
 
 export const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
 export const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.max(1, Math.round(m))} min`);

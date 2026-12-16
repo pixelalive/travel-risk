@@ -64,6 +64,12 @@ The user asked to set testing aside and finish the necessary backend features fi
   - "Show on map" opens `/planner` with A and B filled in and searches automatically with today's hazards/weather/air, then selects the saved route type (checked in the test copy: correct coordinates, saved type selected, router state cleared so a refresh does not search again).
   - MapLibre setup moved to `src/lib/maplibre.js` (worker URL set once for every map).
 
+- **Hazard reports page** (`/hazards`, 2026-12-17; build passes, screenshot-checked with FAKE hazards at 1440 and 390 px, backend flow tested offline): tilted 3D map (`HazardMap.jsx`) with a heatmap glow + a pulsing marker per report (colour/icon per kind, dashed ring = yours), click the map (or "Use my location") to drop a draggable "New report" pin, report form (7 kinds with how long each lasts, optional note up to 200 chars), stats (active now / yours), filter chips with counts (All / Mine / per kind), cards (time ago, time left, distance from centre; click to fly there), "Road is clear, remove" with confirm on your own reports, refresh every minute. Only points inside Lahore can be reported.
+- **Preferences: more place kinds + "Most chosen"** (2026-12-17): 16 kinds in 4 groups (Food & drink, Outdoors & sport, Culture, Practical). New: restaurants, sports & stadiums, gyms, family fun, libraries, petrol stations, pharmacies, hospitals (all Geoapify keys verified in their docs). `/api/place-categories` now also returns `group`, `chosen_by` and `share` (% of users with saved preferences); the page shows the top 4 with bars. Icons on the planner chips too. Default for new users: restaurants, cafes, parks.
+- **Logo** (2026-12-17): route from a start dot to a destination pin with a faint orbit ring, purple gradient tile. `LogoMark` in `Layout.jsx` (header, footer, auth pages), `public/favicon.svg` (tab icon + loading screen).
+- **Professional OTP email** (2026-12-17): branded HTML email (header with logo, greeting by first name, big spaced code box, expiry, "keep it private", "if this wasn't you") plus a plain-text version for simple email apps; Date + Message-ID headers. Built by `build_otp_email()` so it can be previewed/tested without sending. The user's name is HTML-escaped.
+- Offline test (`test_trip.py`, throwaway DB): **35/35 pass** (new: categories + counts, new kinds map back from Geoapify, email parts + escaping, hazard report/list/mine/remove, unknown kind rejected).
+
 ## Time complexity summary (DSA)
 | Structure / algorithm | Where | Time | Space |
 |---|---|---|---|
@@ -77,6 +83,8 @@ The user asked to set testing aside and finish the necessary backend features fi
 | `PlaceLookup` build / `near` | `places.py` | `O(P * (c + k))` / `O(1)` | `O(nodes near places)` |
 | `places_along` | `places.py` | `O(R + P * (c + k))` | `O(R)` |
 | Saved routes filter + search + sort | `SavedRoutes.jsx` | `O(n log n)`, n <= 20 | `O(n)` |
+| "Most chosen" counts | `place_categories` | `O(U * k)`, U users, k kinds | `O(k)` |
+| Hazard filter counts + sort | `Hazards.jsx` | `O(n log n)`, n <= 200 | `O(n)` |
 | `compute_routes` (all 3 routes) | `main.py` | up to 5 A* runs: `O((V + E) log V)` each | `O(V)` |
 | `HazardLookup.edge` (memoised) | `main.py` | `O(c + k)` first time, `O(1)` after | `O(edges seen)` |
 
@@ -90,8 +98,8 @@ The user asked to set testing aside and finish the necessary backend features fi
 ## Next steps (in this order)
 1. User: Geoapify key in `backend/.env`, restart uvicorn and `npm run dev`, then test the planner (see the testing steps given on 2026-12-17).
 2. User: send the real header and sidebar references (the ones sent were the footer image).
-3. User: test the Saved routes page (save 2-3 routes in the planner first).
-4. Hazards page (map + report form), Profile page.
+3. User: test Saved routes, Hazard reports, Preferences, and the new email (only if SMTP is set up; otherwise the code is printed in the uvicorn terminal as before).
+4. Profile page.
 5. Fix what testing finds, update README/demo notes, commit + push.
 
 ## Backlog (documented, NOT built; add later)

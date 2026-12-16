@@ -7,19 +7,10 @@ import { Icon } from "../components/Layout.jsx";
 import SavedMap from "../components/SavedMap.jsx";
 import { Alert } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
-import { ROUTE_KINDS, km, mins } from "../lib/trip.js";
+import { ROUTE_KINDS, km, mins, timeAgo } from "../lib/trip.js";
 
 const DRIVE_KMH = 22; // same estimate as the backend
 const kindOf = (s) => (s === "healthiest" ? "safest" : ROUTE_KINDS[s] ? s : "shortest");
-
-function timeAgo(unixSeconds) {
-  const s = Math.max(0, Date.now() / 1000 - unixSeconds);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
-  return new Date(unixSeconds * 1000).toLocaleDateString();
-}
 
 // Saved names look like "Liberty Market → Badshahi Mosque"; use them as pin labels if possible.
 function endLabels(route) {

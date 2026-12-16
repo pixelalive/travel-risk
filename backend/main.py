@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import html
 import math
 import os
 import pickle
@@ -12,6 +13,7 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 
 import bcrypt
@@ -258,6 +260,19 @@ OTP_PURPOSES = {
     "verify": ("Your TravelRisk verification code", "verification code"),
     "reset": ("Your TravelRisk password reset code", "password reset code"),
 }
+# Wording per purpose: (heading, intro line, "if this wasn't you" line)
+OTP_COPY = {
+    "verify": (
+        "Confirm your email address",
+        "Welcome to TravelRisk! Use this code to finish creating your account.",
+        "If you didn't sign up for TravelRisk, you can safely ignore this email. No account will be created.",
+    ),
+    "reset": (
+        "Reset your password",
+        "We received a request to reset the password for your TravelRisk account. Use this code to choose a new one.",
+        "If you didn't ask to reset your password, you can ignore this email. Your password will not change.",
+    ),
+}
 
 
 def otp_digest(email: str, code: str, purpose: str = "verify") -> str:
@@ -278,20 +293,75 @@ def check_password_rules(password: str, email: str) -> None:
         raise HTTPException(400, "Please choose a stronger password")
 
 
-def send_otp_email(to: str, code: str, purpose: str = "verify") -> None:
-    if not EMAIL_ENABLED:
-        print(f"[DEV] Email not configured. {purpose.upper()} OTP for {to}: {code}")
-        return
+def build_otp_email(to: str, code: str, purpose: str = "verify", name: str = "") -> EmailMessage:
+    """The code email: a plain-text part plus a branded HTML part (inline styles and tables,
+    because many email apps ignore <style> blocks and modern CSS). The user's name is escaped."""
     subject, what = OTP_PURPOSES[purpose]
+    heading, intro, not_you = OTP_COPY[purpose]
+    minutes = OTP_TTL_SECONDS // 60
+    first = (name or "").strip().split(" ")[0][:40]
+    hello = f"Hi {first}," if first else "Hi,"
+
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"TravelRisk <{SMTP_USER}>"
     msg["To"] = to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain="travelrisk.local")
     msg.set_content(
-        f"Your TravelRisk {what} is: {code}\n\n"
-        f"It expires in {OTP_TTL_SECONDS // 60} minutes.\n"
-        "If you did not ask for this, you can ignore this email.\n"
+        f"{hello}\n\n{intro}\n\n"
+        f"Your {what}: {code}\n\n"
+        f"This code expires in {minutes} minutes and can only be used once.\n"
+        "Never share it with anyone. TravelRisk will never ask you for it.\n\n"
+        f"{not_you}\n\n"
+        "TravelRisk - safer, smarter trips around Lahore\n"
     )
+    spaced = " ".join(code)  # easier to read: 4 8 2 9 1 3
+    html_doc = f"""\
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>{html.escape(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f4f3fb;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1b29;">
+<div style="display:none;max-height:0;overflow:hidden;">Your code is {code}. It expires in {minutes} minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f3fb;padding:32px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e6e3f5;">
+  <tr><td style="background:#0c0c11;padding:22px 28px;">
+    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+      <td style="width:30px;height:30px;border-radius:9px;background:#7c6cff;text-align:center;vertical-align:middle;color:#ffffff;font-weight:700;font-size:15px;">T</td>
+      <td style="padding-left:10px;color:#ffffff;font-size:17px;font-weight:600;letter-spacing:-0.2px;">Travel<span style="color:#a497ff;">Risk</span></td>
+    </tr></table>
+  </td></tr>
+  <tr><td style="padding:32px 28px 8px;">
+    <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#111018;">{html.escape(heading)}</h1>
+    <p style="margin:0 0 6px;font-size:15px;line-height:1.6;">{html.escape(hello)}</p>
+    <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#3d3b52;">{html.escape(intro)}</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"
+      style="background:#f3f1ff;border:1px solid #dcd6ff;border-radius:12px;padding:22px 12px;">
+      <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#6d5cff;font-weight:600;margin-bottom:8px;">Your {html.escape(what)}</div>
+      <div style="font-family:SFMono-Regular,Consolas,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:6px;color:#111018;">{spaced}</div>
+      <div style="font-size:13px;color:#6b6880;margin-top:10px;">Expires in {minutes} minutes &middot; single use</div>
+    </td></tr></table>
+    <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6880;">
+      <strong style="color:#3d3b52;">Keep this code private.</strong> TravelRisk staff will never ask you for it.</p>
+    <p style="margin:12px 0 28px;font-size:13px;line-height:1.6;color:#6b6880;">{html.escape(not_you)}</p>
+  </td></tr>
+  <tr><td style="border-top:1px solid #eeecf6;padding:18px 28px;font-size:12px;line-height:1.6;color:#8d8aa3;">
+    TravelRisk &middot; Safer, smarter trips around Lahore, Pakistan<br>
+    You received this email because this address was entered on TravelRisk.
+  </td></tr>
+</table>
+</td></tr></table>
+</body></html>"""
+    msg.add_alternative(html_doc, subtype="html")
+    return msg
+
+
+def send_otp_email(to: str, code: str, purpose: str = "verify", name: str = "") -> None:
+    if not EMAIL_ENABLED:
+        print(f"[DEV] Email not configured. {purpose.upper()} OTP for {to}: {code}")
+        return
+    msg = build_otp_email(to, code, purpose, name)
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as s:
         s.login(SMTP_USER, SMTP_PASS)
         s.send_message(msg)
@@ -318,7 +388,7 @@ def issue_otp(conn, user, purpose: str = "verify") -> None:
     )
     conn.commit()
     try:
-        send_otp_email(user["email"], code, purpose)
+        send_otp_email(user["email"], code, purpose, user["name"])
     except (smtplib.SMTPException, OSError) as e:
         # Never print the code here: in real-email mode it must only reach the inbox.
         print(f"[EMAIL FAILED] to {user['email']}: {e!r}")
@@ -1134,7 +1204,27 @@ async def plan_route(
 # ---------- Preferences and place search ----------
 @app.get("/api/place-categories")
 def place_categories():
-    return [{"key": k, "label": v[0]} for k, v in placesmod.PLACE_CATEGORIES.items()]
+    """All place kinds, with how many users chose each one ("most chosen").
+
+    Only totals are returned, never who chose what. Time: O(U * k) for U saved
+    preference rows with k kinds each (a hash-map counter)."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT categories FROM user_preferences").fetchall()
+    counts: dict[str, int] = {}
+    for r in rows:
+        for k in placesmod.clean_categories(r["categories"].split(",")):
+            counts[k] = counts.get(k, 0) + 1
+    users = len(rows)
+    return [
+        {
+            "key": k,
+            "label": label,
+            "group": group,
+            "chosen_by": counts.get(k, 0),
+            "share": round(100 * counts.get(k, 0) / users) if users else 0,
+        }
+        for k, (label, _cats, group) in placesmod.PLACE_CATEGORIES.items()
+    ]
 
 
 @app.get("/api/preferences")

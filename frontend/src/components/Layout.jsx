@@ -1,16 +1,38 @@
 // Page frames. Header and sidebar are TEMPORARY until the user sends their references.
 // The footer follows the user's footer reference (link columns + giant faded wordmark).
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth.jsx";
 
+// TravelRisk logo mark: a route curving from a start dot (A) to a destination pin (B),
+// with a faint orbit ring for the globe. Same drawing as public/favicon.svg.
+export function LogoMark({ className = "size-8" }) {
+  const id = useId();
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#b3a8ff" />
+          <stop offset="1" stopColor="#5b4bf0" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill={`url(#${id})`} />
+      <ellipse cx="16" cy="16" rx="11.5" ry="5.2" transform="rotate(-28 16 16)" fill="none" stroke="#fff" strokeOpacity=".28" strokeWidth="1.2" />
+      <path d="M8.5 23.5C8.5 16.5 22 19.5 22.5 12" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
+      <circle cx="8.5" cy="23.5" r="2.6" fill="#fff" />
+      <path d="M22.5 5.2a4.3 4.3 0 0 1 4.3 4.3c0 3.1-4.3 7.2-4.3 7.2s-4.3-4.1-4.3-7.2a4.3 4.3 0 0 1 4.3-4.3Z" fill="#fff" />
+      <circle cx="22.5" cy="9.5" r="1.6" fill="#6d5cff" />
+    </svg>
+  );
+}
+
 export function Logo({ to = "/" }) {
   return (
-    <Link to={to} className="flex items-center gap-2 font-semibold tracking-tight text-white">
-      <span className="relative grid size-7 place-items-center rounded-full bg-gradient-to-br from-accent-soft to-accent shadow-[0_0_18px_rgba(124,108,255,0.6)]">
-        <span className="size-2.5 rounded-full border-2 border-white/90" />
+    <Link to={to} className="group flex items-center gap-2.5 font-semibold tracking-tight text-white" aria-label="TravelRisk home">
+      <LogoMark className="size-8 drop-shadow-[0_0_14px_rgba(124,108,255,0.55)] transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105" />
+      <span className="text-[17px]">
+        Travel<span className="text-accent-soft">Risk</span>
       </span>
-      TravelRisk
     </Link>
   );
 }

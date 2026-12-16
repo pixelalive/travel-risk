@@ -50,6 +50,11 @@
 - **Road-node SpatialGrid for nearest-node lookups** (`node_grid`, built once per graph, stored in `graph.graph`). Replaced the `O(V)` scan (0.7 s per lookup on Lahore's 116k nodes). Also: A* heuristic cache, cached edge count (networkx counts MultiDiGraph edges one by one, ~1 s).
 - **Geoapify results cached 1 h in our LRUCache** to stay inside the free 3,000 credits/day (limit 300 places = 15 credits per new area). The key never leaves the backend and is never printed (httpx error text contains the URL, so only status codes are logged).
 - **MapLibre v6 + Vite:** set the worker URL with `setWorkerUrl(import "...worker.mjs?worker&url")` and `worker.format: 'es'`; give the map container an inline `position: absolute` because `maplibre-gl.css` is unlayered and beats Tailwind v4's layered utilities.
+- **Place kinds grouped and extended (2026-12-17).** Keys stay stable because they are stored in `user_preferences` (old `food` is now labelled "Fast food"; restaurants got their own key). Only Geoapify keys confirmed in their docs are used.
+- **"Most chosen" = live count over `user_preferences`** (one SQL read + a hash-map counter), not a stored counter that could drift. Only totals are returned, never which user chose what.
+- **OTP email as HTML + plain text**, inline styles and tables only (many email apps strip `<style>` and modern CSS); no email template library added. The name is escaped with `html.escape`.
+- **Logo is an inline SVG** (no image files or icon library): the same drawing in `LogoMark` and `public/favicon.svg`.
+- **Hazard markers are DOM markers, not a symbol layer**, so emoji icons and the CSS pulse work without a glyph/sprite server; fine for the at most 200 reports shown.
 - **Not chosen: Google Maps Platform** (Maps JavaScript API + Places API (New)). It needs a billing card, which the user did not want to add. Its terms (3.2.3(e), Places B.15.2) also forbid showing Places data on a non-Google map, and Google routes would have replaced our own A*.
 
 ## Rejected or avoided (do not re-suggest)

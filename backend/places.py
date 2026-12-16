@@ -17,18 +17,27 @@ except ImportError:
 PLACES_URL = "https://api.geoapify.com/v2/places"
 AUTOCOMPLETE_URL = "https://api.geoapify.com/v1/geocode/autocomplete"
 
-# Our preference key -> (label shown to users, Geoapify category keys)
+# Our preference key -> (label shown to users, Geoapify category keys, group in the UI).
+# Keys are stored in user_preferences, so never rename one ("food" is kept for old rows).
 PLACE_CATEGORIES = {
-    "food": ("Food", ["catering.restaurant", "catering.fast_food"]),
-    "cafe": ("Cafes & desserts", ["catering.cafe", "catering.ice_cream", "commercial.food_and_drink.bakery"]),
-    "park": ("Parks", ["leisure.park"]),
-    "mosque": ("Mosques", ["religion.place_of_worship.islam"]),
-    "shopping": ("Shopping", ["commercial.shopping_mall", "commercial.marketplace"]),
-    "sights": ("History & sights", ["tourism.sights", "tourism.attraction", "heritage"]),
-    "museum": ("Museums", ["entertainment.museum"]),
-    "cinema": ("Cinemas", ["entertainment.cinema"]),
+    "restaurant": ("Restaurants", ["catering.restaurant", "catering.food_court"], "Food & drink"),
+    "food": ("Fast food", ["catering.fast_food"], "Food & drink"),
+    "cafe": ("Cafes & desserts", ["catering.cafe", "catering.ice_cream", "commercial.food_and_drink.bakery"], "Food & drink"),
+    "shopping": ("Shopping", ["commercial.shopping_mall", "commercial.marketplace"], "Food & drink"),
+    "park": ("Parks & gardens", ["leisure.park"], "Outdoors & sport"),
+    "sports": ("Sports & stadiums", ["sport.stadium", "sport.sports_centre", "sport.pitch", "sport.swimming_pool"], "Outdoors & sport"),
+    "gym": ("Gyms", ["sport.fitness"], "Outdoors & sport"),
+    "family": ("Family fun", ["entertainment.zoo", "entertainment.theme_park", "entertainment.activity_park", "leisure.playground"], "Outdoors & sport"),
+    "mosque": ("Mosques", ["religion.place_of_worship.islam"], "Culture"),
+    "sights": ("History & sights", ["tourism.sights", "tourism.attraction", "heritage"], "Culture"),
+    "museum": ("Museums", ["entertainment.museum"], "Culture"),
+    "cinema": ("Cinemas", ["entertainment.cinema"], "Culture"),
+    "library": ("Libraries", ["education.library"], "Culture"),
+    "fuel": ("Petrol stations", ["service.vehicle.fuel"], "Practical"),
+    "pharmacy": ("Pharmacies", ["healthcare.pharmacy"], "Practical"),
+    "hospital": ("Hospitals", ["healthcare.hospital"], "Practical"),
 }
-DEFAULT_PREFERENCES = ["cafe", "park", "food"]
+DEFAULT_PREFERENCES = ["restaurant", "cafe", "park"]
 
 # Box used to keep place search inside Lahore (west, south, east, north); same as prepare_graphs.py
 LAHORE_BBOX = (74.20, 31.38, 74.48, 31.64)
@@ -59,7 +68,7 @@ def clean_categories(keys) -> list[str]:
 def _kind_of(categories: list[str], keys: list[str]) -> str:
     """Map Geoapify's categories (e.g. 'catering.cafe') back to our key (e.g. 'cafe')."""
     for k in keys:
-        for prefix in PLACE_CATEGORIES[k][1]:
+        for prefix in PLACE_CATEGORIES[k][1]:  # (label, categories, group)
             if any(c == prefix or c.startswith(prefix + ".") for c in categories):
                 return k
     return keys[0]

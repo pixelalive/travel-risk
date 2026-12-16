@@ -5,6 +5,7 @@ import { AppShell } from "./components/Layout.jsx";
 import { GuestOnly, RequireAuth, useAuth } from "./lib/auth.jsx";
 import { Forgot, Login, Signup, Verify } from "./pages/Auth.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
+import Hazards from "./pages/Hazards.jsx";
 import Planner from "./pages/Planner.jsx";
 import Preferences from "./pages/Preferences.jsx";
 import SavedRoutes from "./pages/SavedRoutes.jsx";
@@ -49,7 +50,7 @@ export default function App() {
       <Route path="/dashboard" element={app(<Dashboard />)} />
       <Route path="/planner" element={app(<Planner />)} />
       <Route path="/saved" element={app(<SavedRoutes />)} />
-      <Route path="/hazards" element={app(<ComingNext title="Hazard reports" />)} />
+      <Route path="/hazards" element={app(<Hazards />)} />
       <Route path="/preferences" element={app(<Preferences />)} />
       <Route path="/profile" element={app(<ComingNext title="Profile" />)} />
       <Route path="*" element={<NotFound />} />

@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import PlannerMap from "../components/PlannerMap.jsx";
 import { Alert } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
-import { FALLBACK_CATEGORIES, LAHORE_CENTER, LANDMARKS, ROUTE_KINDS, aqiTone, inLahore, km, mins } from "../lib/trip.js";
+import { CATEGORY_ICONS, FALLBACK_CATEGORIES, LAHORE_CENTER, LANDMARKS, ROUTE_KINDS, aqiTone, inLahore, km, mins } from "../lib/trip.js";
 
 const fmtPoint = (lat, lon) => `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
 
@@ -373,7 +373,7 @@ export default function Planner() {
                   }}
                   className={`rounded-full px-3 py-1 text-xs transition ${on ? "bg-accent text-white shadow-[0_0_16px_rgba(124,108,255,0.5)]" : "border border-line bg-white/[0.03] text-zinc-400 hover:text-white"}`}
                 >
-                  {c.label}
+                  {CATEGORY_ICONS[c.key] ?? "📍"} {c.label}
                 </button>
               );
             })}

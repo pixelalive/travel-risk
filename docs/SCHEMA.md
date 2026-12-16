@@ -60,7 +60,7 @@ Table `user_preferences` (added 2026-12-17, created in `db()`): one row per user
 | Column | Type | Notes |
 |---|---|---|
 | user_id | INTEGER PK | `users.id` |
-| categories | TEXT NOT NULL DEFAULT '' | comma-separated place kinds from `PLACE_CATEGORIES` (`backend/places.py`): `food`, `cafe`, `park`, `mosque`, `shopping`, `sights`, `museum`, `cinema` |
+| categories | TEXT NOT NULL DEFAULT '' | comma-separated place kinds from `PLACE_CATEGORIES` (`backend/places.py`): `restaurant`, `food` (fast food), `cafe`, `shopping`, `park`, `sports`, `gym`, `family`, `mosque`, `sights`, `museum`, `cinema`, `library`, `fuel`, `pharmacy`, `hospital` |
 | updated_at | REAL NOT NULL | Unix time |
 
 No row = defaults `cafe, park, food`.
@@ -101,7 +101,7 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 | GET `/me` | Bearer | none | `{id, name, email}` | 401 |
 | GET `/conditions?lat&lon` | no (public for now) | lat -90..90, lon -180..180 | see below | 422 bad coords, 502 upstream down |
 | GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode&categories` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`) + `categories` (comma list of place kinds, optional); max 12 km span, or 35 km when the whole trip is inside a pre-built city map | `{mode, categories, places_note, places_in_area, conditions, shortest, safest, recommended, dsa}`; each route has `coords` ([lat, lon] list), `distance_m`, `duration_min` (22 km/h drive, 4.8 km/h walk), `exposure_score`, `hazards_near`, `places` (liked places within 150 m, in travel order, max 15: `{id, name, kind, lat, lon, address, distance_from_route_m}`). `dsa`: `own_astar_ms`, `nx_astar_ms`, `nodes_explored`, `safest_ms`, `safest_nodes_explored`, `recommended_ms`, `recommended_nodes_explored`, `recommended_astar_runs`, `recommended_bonus`, `distances_match`, `graph_nodes`, `graph_edges`, `hazards_considered`, `places_considered`, `graph_source` | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
-| GET `/place-categories` | no | none | `[{key, label}]` | none |
+| GET `/place-categories` | no | none | `[{key, label, group, chosen_by, share}]` (`chosen_by` = users who saved this kind, `share` = % of users with saved preferences; totals only, never who) | none |
 | GET `/preferences` | Bearer | none | `{categories, saved}` (defaults if never saved) | 401 |
 | PUT `/preferences` | Bearer | `PreferencesIn {categories: [str] (max 20)}` | `{categories, saved: true}` (unknown kinds rejected, duplicates removed) | 400 unknown kind, 401 |
 | GET `/geocode?text=` | no (60 searches per IP / 5 min) | `text` 2-100 chars | up to 6 matches inside Lahore: `[{name, address, lat, lon}]` (Geoapify autocomplete, cached 1 h) | 429, 503 no key / Geoapify down |
@@ -135,4 +135,4 @@ Route costs (`compute_routes` in `main.py`):
 Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`. Methods: GET, POST, PUT, DELETE.
 
 ## Frontend routes
-`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner` (also accepts router state `{trip: {start, dest, strategy}}` from `/saved` and searches automatically), `/saved`, `/preferences`, and placeholders `/hazards`, `/profile`; unknown paths show a 404 page.
+`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner` (also accepts router state `{trip: {start, dest, strategy}}` from `/saved` and searches automatically), `/saved`, `/hazards`, `/preferences`, and placeholder `/profile`; unknown paths show a 404 page.
