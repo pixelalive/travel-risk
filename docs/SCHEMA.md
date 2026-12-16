@@ -135,4 +135,4 @@ Route costs (`compute_routes` in `main.py`):
 Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`. Methods: GET, POST, PUT, DELETE.
 
 ## Frontend routes
-`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner`, `/preferences`, and placeholders `/saved`, `/hazards`, `/profile`; unknown paths show a 404 page.
+`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner` (also accepts router state `{trip: {start, dest, strategy}}` from `/saved` and searches automatically), `/saved`, `/preferences`, and placeholders `/hazards`, `/profile`; unknown paths show a 404 page.

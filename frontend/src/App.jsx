@@ -7,6 +7,7 @@ import { Forgot, Login, Signup, Verify } from "./pages/Auth.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Planner from "./pages/Planner.jsx";
 import Preferences from "./pages/Preferences.jsx";
+import SavedRoutes from "./pages/SavedRoutes.jsx";
 import { ComingNext, Home, NotFound } from "./pages/Misc.jsx";
 
 const TITLES = {
@@ -47,7 +48,7 @@ export default function App() {
       <Route path="/forgot" element={guest(<Forgot />)} />
       <Route path="/dashboard" element={app(<Dashboard />)} />
       <Route path="/planner" element={app(<Planner />)} />
-      <Route path="/saved" element={app(<ComingNext title="Saved routes" />)} />
+      <Route path="/saved" element={app(<SavedRoutes />)} />
       <Route path="/hazards" element={app(<ComingNext title="Hazard reports" />)} />
       <Route path="/preferences" element={app(<Preferences />)} />
       <Route path="/profile" element={app(<ComingNext title="Profile" />)} />

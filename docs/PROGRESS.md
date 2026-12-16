@@ -60,6 +60,10 @@ The user asked to set testing aside and finish the necessary backend features fi
 - **Trip planner UI** (`/planner`, build + lint pass, screenshot-checked with a REAL Lahore route + FAKE places, NOT yet tested against the running backend): MapLibre map with OpenFreeMap dark tiles, 3D buildings, tilt + fly-in, draggable A/B pins, click-to-set, Geoapify search box, landmark quick picks, "My location", per-trip place chips + "Save as default", 3 glowing route lines (click a line or card to select), route cards (time, km, exposure vs shortest, hazards, places), "On the way" place list (click to fly there), hazard markers, save route, air/weather box with Open-Meteo + CAMS credit, DSA details. `/preferences` page.
   - Fixed: MapLibre v6 worker did not load in the Vite build (`setWorkerUrl` + `?worker&url`, `worker.format: 'es'`); map was 0 px tall because `maplibre-gl.css` beats Tailwind v4 layered classes (inline style).
 
+- **Saved routes page** (`/saved`, 2026-12-17; build passes, screenshot-checked with FAKE saved routes, NOT yet tested against the running backend): overview map of all saved trips (`SavedMap.jsx`: A/B dots + curved dashed arcs in the route colour, hover a card to highlight its trip, click an arc to jump to its card), filter tabs with counts (All / Shortest / Safest / Recommended; old `healthiest` counts as Safest), search by name, sort (newest, oldest, shortest, longest), cards with A -> B, distance, estimated time, age, "Show on map" and a two-step Delete, loading skeletons and an empty state.
+  - "Show on map" opens `/planner` with A and B filled in and searches automatically with today's hazards/weather/air, then selects the saved route type (checked in the test copy: correct coordinates, saved type selected, router state cleared so a refresh does not search again).
+  - MapLibre setup moved to `src/lib/maplibre.js` (worker URL set once for every map).
+
 ## Time complexity summary (DSA)
 | Structure / algorithm | Where | Time | Space |
 |---|---|---|---|
@@ -72,6 +76,7 @@ The user asked to set testing aside and finish the necessary backend features fi
 | `node_grid` (build) / `nearest_node_fast` | `dsa.py` | `O(V)` once / `O(c + k)` | `O(V)` |
 | `PlaceLookup` build / `near` | `places.py` | `O(P * (c + k))` / `O(1)` | `O(nodes near places)` |
 | `places_along` | `places.py` | `O(R + P * (c + k))` | `O(R)` |
+| Saved routes filter + search + sort | `SavedRoutes.jsx` | `O(n log n)`, n <= 20 | `O(n)` |
 | `compute_routes` (all 3 routes) | `main.py` | up to 5 A* runs: `O((V + E) log V)` each | `O(V)` |
 | `HazardLookup.edge` (memoised) | `main.py` | `O(c + k)` first time, `O(1)` after | `O(edges seen)` |
 
@@ -85,8 +90,9 @@ The user asked to set testing aside and finish the necessary backend features fi
 ## Next steps (in this order)
 1. User: Geoapify key in `backend/.env`, restart uvicorn and `npm run dev`, then test the planner (see the testing steps given on 2026-12-17).
 2. User: send the real header and sidebar references (the ones sent were the footer image).
-3. Saved routes page (list, "Show on map" opens the planner), Hazards page (map + report form), Profile page.
-4. Fix what testing finds, update README/demo notes, commit + push.
+3. User: test the Saved routes page (save 2-3 routes in the planner first).
+4. Hazards page (map + report form), Profile page.
+5. Fix what testing finds, update README/demo notes, commit + push.
 
 ## Backlog (documented, NOT built; add later)
 **Security (postponed by the user on 2026-12-07):**

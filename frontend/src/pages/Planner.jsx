@@ -1,6 +1,6 @@
 // Trip planner: pick A and B in Lahore, choose liked place kinds, get 3 routes on a tilted 3D map.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import PlannerMap from "../components/PlannerMap.jsx";
 import { Alert } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
@@ -129,9 +129,14 @@ function RouteCard({ kind, route, shortest, selected, onSelect }) {
 }
 
 export default function Planner() {
-  const [start, setStart] = useState(null);
-  const [dest, setDest] = useState(null);
-  const [active, setActive] = useState("start");
+  // A saved route opened from /saved arrives as router state: { trip: { start, dest, strategy } }
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [pendingTrip, setPendingTrip] = useState(() => location.state?.trip ?? null);
+  const [start, setStart] = useState(() => location.state?.trip?.start ?? null);
+  const [dest, setDest] = useState(() => location.state?.trip?.dest ?? null);
+  const [active, setActive] = useState(() => (location.state?.trip ? "dest" : "start"));
+  const [prefsReady, setPrefsReady] = useState(false);
   const [categories, setCategories] = useState(FALLBACK_CATEGORIES);
   const [chosen, setChosen] = useState([]);
   const [prefsMsg, setPrefsMsg] = useState("");
@@ -152,7 +157,8 @@ export default function Planner() {
     api("/place-categories").then(setCategories).catch(() => {});
     api("/preferences")
       .then((r) => setChosen(r.categories))
-      .catch(() => setChosen(["cafe", "park", "food"]));
+      .catch(() => setChosen(["cafe", "park", "food"]))
+      .finally(() => setPrefsReady(true));
     api(`/hazards?lat=${LAHORE_CENTER.lat}&lon=${LAHORE_CENTER.lon}&radius_km=20`).then(setHazards).catch(() => {});
     api(`/conditions?lat=${LAHORE_CENTER.lat}&lon=${LAHORE_CENTER.lon}`)
       .then((c) => setConditions({ us_aqi: c.air.us_aqi, category: c.air.category, temperature_c: c.weather.temperature_c, description: c.weather.description }))
@@ -201,7 +207,7 @@ export default function Planner() {
     );
   };
 
-  const findRoutes = async () => {
+  const findRoutes = async (preferred) => {
     if (!start || !dest) return;
     setLoading(true);
     setSeconds(0);
@@ -220,7 +226,8 @@ export default function Planner() {
       const r = await api(`/route?${q}`);
       setResult(r);
       setConditions(r.conditions);
-      setSelected(chosen.length && r.recommended.places.length ? "recommended" : "safest");
+      const want = preferred === "healthiest" ? "safest" : preferred;
+      setSelected(want && r[want] ? want : chosen.length && r.recommended.places.length ? "recommended" : "safest");
       setSaveName(`${start.label.split(" (")[0]} → ${dest.label.split(" (")[0]}`.slice(0, 80));
     } catch (e) {
       setError(e.message);
@@ -228,6 +235,15 @@ export default function Planner() {
       setLoading(false);
     }
   };
+
+  // Opened from a saved route: search once the saved preferences have loaded.
+  useEffect(() => {
+    if (!pendingTrip || !prefsReady || !start || !dest) return;
+    const strategy = pendingTrip.strategy;
+    setPendingTrip(null);
+    navigate(".", { replace: true, state: null }); // a page refresh should not search again
+    findRoutes(strategy);
+  }, [pendingTrip, prefsReady, start, dest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const savePrefs = async () => {
     try {
@@ -367,7 +383,7 @@ export default function Planner() {
 
         <button
           type="button"
-          onClick={findRoutes}
+          onClick={() => findRoutes()}
           disabled={!start || !dest || loading}
           className="relative inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-white shadow-[0_10px_40px_-10px_rgba(124,108,255,0.9)] transition hover:bg-[#8b7dff] disabled:cursor-not-allowed disabled:opacity-50"
         >

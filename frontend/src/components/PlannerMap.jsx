@@ -1,16 +1,9 @@
 // Tilted 3D map for the trip planner (MapLibre GL + OpenFreeMap dark style, no key needed).
 // Draws: A/B pins (draggable), the three routes (glowing lines), places along the chosen route, hazard reports.
 // Text from outside sources (place names) is always set with textContent, never as HTML.
-import * as maplibregl from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useEffect, useRef, useState } from "react";
+import maplibregl, { STYLE_URL } from "../lib/maplibre.js";
 import { HAZARD_COLOR, LAHORE_CENTER, ROUTE_KINDS } from "../lib/trip.js";
-
-const STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
-// MapLibre v6 runs map work in a separate "worker" script. Bundlers move files around,
-// so we tell MapLibre where Vite put it.
-maplibregl.setWorkerUrl(workerUrl);
 const EMPTY = { type: "FeatureCollection", features: [] };
 
 function pinElement(letter, bg, fg) {
