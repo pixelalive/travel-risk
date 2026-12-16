@@ -29,7 +29,7 @@ Table `saved_routes` (created in `db()` via `CREATE TABLE IF NOT EXISTS`, indexe
 | user_id | INTEGER NOT NULL | references `users.id` |
 | name | TEXT NOT NULL | route display name |
 | mode | TEXT NOT NULL | `drive` or `walk` |
-| strategy | TEXT NOT NULL | `shortest` or `healthiest` |
+| strategy | TEXT NOT NULL | `shortest`, `safest` or `recommended` (`healthiest` = old name of `safest`, still accepted) |
 | start_lat | REAL NOT NULL | |
 | start_lon | REAL NOT NULL | |
 | dest_lat | REAL NOT NULL | |
@@ -53,7 +53,17 @@ Table `hazard_reports` (crowd hazard reports, created in `db()`):
 
 Indexes: `idx_hazards_lat_lon (lat, lon)` (box queries), `idx_hazards_expires (expires_at)` (cleanup), `idx_hazards_user (user_id, created_at DESC)` ("my reports").
 
-Hazard kinds (`HAZARD_TYPES` in `main.py`): label, penalty, lifetime: smoke 1.5 / 6 h, dust 1.0 / 6 h, flooding 3.0 / 12 h, construction 0.8 / 72 h, traffic_jam 0.6 / 2 h, accident 1.0 / 3 h, other 0.5 / 6 h. A road edge whose midpoint is within `HAZARD_RADIUS_M` = 150 m of a report costs `length * (1 + env_risk * road_factor) * (1 + penalty)` in the healthiest route (largest penalty only; reports do not stack).
+Hazard kinds (`HAZARD_TYPES` in `main.py`): label, penalty, lifetime: smoke 1.5 / 6 h, dust 1.0 / 6 h, flooding 3.0 / 12 h, construction 0.8 / 72 h, traffic_jam 0.6 / 2 h, accident 1.0 / 3 h, other 0.5 / 6 h. A road edge whose midpoint is within `HAZARD_RADIUS_M` = 150 m of a report costs `length * (1 + env_risk * road_factor) * (1 + penalty)` in the safest route (largest penalty only; reports do not stack).
+
+Table `user_preferences` (added 2026-12-17, created in `db()`): one row per user.
+
+| Column | Type | Notes |
+|---|---|---|
+| user_id | INTEGER PK | `users.id` |
+| categories | TEXT NOT NULL DEFAULT '' | comma-separated place kinds from `PLACE_CATEGORIES` (`backend/places.py`): `food`, `cafe`, `park`, `mosque`, `shopping`, `sights`, `museum`, `cinema` |
+| updated_at | REAL NOT NULL | Unix time |
+
+No row = defaults `cafe, park, food`.
 
 ## Environment variables (`backend/.env`, keys only)
 - `JWT_SECRET` (REQUIRED, 32+ characters; the server refuses to start otherwise)
@@ -90,7 +100,11 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 | POST `/logout` | Bearer | none | `{ok: true}`; all of the user's tokens stop working | 401 |
 | GET `/me` | Bearer | none | `{id, name, email}` | 401 |
 | GET `/conditions?lat&lon` | no (public for now) | lat -90..90, lon -180..180 | see below | 422 bad coords, 502 upstream down |
-| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`), max 12 km span | `{mode, conditions, shortest, healthiest, dsa}`; each route has `coords, distance_m, exposure_score, hazards_near` (`dsa` includes `healthiest_nodes_explored`, `hazards_considered` and `graph_source`: `prebuilt:<city>` / `cache` / `download`) | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
+| GET `/route?start_lat&start_lon&dest_lat&dest_lon&mode&categories` | no (public, rate-limited per IP: 20 requests / 5 min; 5 new-area Overpass downloads / 15 min, Lahore and cached areas do not count) | coords + `mode` (`drive`/`walk`) + `categories` (comma list of place kinds, optional); max 12 km span, or 35 km when the whole trip is inside a pre-built city map | `{mode, categories, places_note, places_in_area, conditions, shortest, safest, recommended, dsa}`; each route has `coords` ([lat, lon] list), `distance_m`, `duration_min` (22 km/h drive, 4.8 km/h walk), `exposure_score`, `hazards_near`, `places` (liked places within 150 m, in travel order, max 15: `{id, name, kind, lat, lon, address, distance_from_route_m}`). `dsa`: `own_astar_ms`, `nx_astar_ms`, `nodes_explored`, `safest_ms`, `safest_nodes_explored`, `recommended_ms`, `recommended_nodes_explored`, `recommended_astar_runs`, `recommended_bonus`, `distances_match`, `graph_nodes`, `graph_edges`, `hazards_considered`, `places_considered`, `graph_source` | 400 bad mode/span, 404 no path, 429 rate limit, 502 upstream down |
+| GET `/place-categories` | no | none | `[{key, label}]` | none |
+| GET `/preferences` | Bearer | none | `{categories, saved}` (defaults if never saved) | 401 |
+| PUT `/preferences` | Bearer | `PreferencesIn {categories: [str] (max 20)}` | `{categories, saved: true}` (unknown kinds rejected, duplicates removed) | 400 unknown kind, 401 |
+| GET `/geocode?text=` | no (60 searches per IP / 5 min) | `text` 2-100 chars | up to 6 matches inside Lahore: `[{name, address, lat, lon}]` (Geoapify autocomplete, cached 1 h) | 429, 503 no key / Geoapify down |
 | GET `/routes` | Bearer | none | list of saved routes (max 20, newest first) | 401 |
 | POST `/routes` | Bearer | SavedRouteIn | saved route object | 400 invalid mode/strategy, 401 |
 | DELETE `/routes/{route_id}` | Bearer | path `route_id` | `{ok: true}` | 401, 404 not found |
@@ -111,8 +125,14 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 - In-memory cache: custom `LRUCache(capacity=128)` (`O(1)` get/put, keyed `(round(lat,2), round(lon,2))`, TTL 600 s). Road graphs use `LRUCache(capacity=12)` (TTL 1800 s), keyed `(mode, bbox)`, value `(mode, bbox, graph)`; a cached graph whose bbox covers the request is reused. Pre-downloaded city graphs in `backend/graphs/*.pkl` (from `prepare_graphs.py`) are checked first. osmnx raw responses are cached on disk in `backend/cache/` (gitignored).
 - Upstream (no key): `https://api.open-meteo.com/v1/forecast` and `https://air-quality-api.open-meteo.com/v1/air-quality`, both with `current=` fields and `timezone=auto`.
 
+Route costs (`compute_routes` in `main.py`):
+- shortest: `length`
+- safest: `length * (1 + env_risk * road_factor) * (1 + hazard_penalty)`; `env_risk` = AQI/100 + rain + wind + heat/cold
+- recommended: `length * (1 - bonus if the edge touches a node within 120 m of a liked place) * (1 + hazard_penalty)`; bonus tried 0.55, 0.35, 0.15 until the route is at most max(1.35 x shortest, shortest + 400 m); no liked places = same as shortest
+- Places: Geoapify Places API (`backend/places.py`), `filter=rect:` of the route box, limit 300 (15 credits), cached 1 h in `LRUCache(64)` keyed `(bbox, kinds)`. Without `GEOAPIFY_API_KEY` the route still works and `places_note` explains why there are no places.
+
 ## CORS
-Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`.
+Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`. Methods: GET, POST, PUT, DELETE.
 
 ## Frontend routes
-`/` Home, `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); `/dashboard` (logged in only); unknown paths redirect to `/`.
+`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner`, `/preferences`, and placeholders `/saved`, `/hazards`, `/profile`; unknown paths show a 404 page.

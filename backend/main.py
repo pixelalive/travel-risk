@@ -26,9 +26,16 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
 try:
-    from backend.dsa import LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m, nearest_node
+    from backend.dsa import (LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m,
+                             nearest_node_fast, node_grid)
 except ImportError:
-    from dsa import LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m, nearest_node
+    from dsa import (LRUCache, SlidingWindowLimiter, SpatialGrid, astar_route, haversine_m,
+                     nearest_node_fast, node_grid)
+
+try:
+    from backend import places as placesmod
+except ImportError:
+    import places as placesmod
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -61,6 +68,7 @@ _email_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)   # code ema
 # shared public Overpass server, which can block our IP if we send too much.
 _route_limiter = SlidingWindowLimiter(limit=20, window_seconds=300)     # route requests per IP per 5 min
 _download_limiter = SlidingWindowLimiter(limit=5, window_seconds=900)   # NEW-area downloads per IP per 15 min
+_geocode_limiter = SlidingWindowLimiter(limit=60, window_seconds=300)   # place searches per IP per 5 min
 
 # Used so a login for a non-existent email takes as long as a real one
 # (otherwise response time would reveal which emails have accounts).
@@ -81,7 +89,7 @@ app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -163,6 +171,14 @@ def db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_lat_lon ON hazard_reports(lat, lon)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_expires ON hazard_reports(expires_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hazards_user ON hazard_reports(user_id, created_at DESC)")
+    # One row per user: favourite place kinds for the recommended route (comma-separated keys).
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS user_preferences(
+            user_id INTEGER PRIMARY KEY,
+            categories TEXT NOT NULL DEFAULT '',
+            updated_at REAL NOT NULL
+        )"""
+    )
     conn.commit()
     return conn
 
@@ -208,6 +224,10 @@ class HazardIn(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
     note: str = Field(default="", max_length=200)
+
+
+class PreferencesIn(BaseModel):
+    categories: list[str] = Field(default_factory=list, max_length=20)
 
 
 class SavedRouteIn(BaseModel):
@@ -553,7 +573,13 @@ CACHE_SECONDS = 600
 _conditions_cache = LRUCache(capacity=128)
 _graph_cache = LRUCache(capacity=12)
 
-MAX_SPAN_M = 12_000.0
+MAX_SPAN_M = 12_000.0           # trips outside a pre-built city map (live download)
+MAX_SPAN_PREBUILT_M = 35_000.0  # trips fully inside a pre-built city map (e.g. all of Lahore)
+DRIVE_KMH = 22.0                # rough average city driving speed in Lahore, for time estimates
+WALK_KMH = 4.8
+RECOMMEND_BONUSES = (0.55, 0.35, 0.15)  # how much cheaper roads next to liked places get (tried in order)
+MAX_DETOUR_RATIO = 1.35         # the recommended route may be at most 35% longer than the shortest...
+MIN_DETOUR_SLACK_M = 400.0      # ...or 400 m longer, whichever is more (short trips need some room)
 GRAPH_BUFFER_DEG = 0.006   # ~650 m of extra roads around the two points (room for detours)
 GRAPH_GRID_DEG = 0.005     # snap box edges to a ~550 m grid so nearby requests share a graph
 GRAPH_CACHE_SECONDS = 1800
@@ -845,6 +871,8 @@ def load_prebuilt_graphs() -> None:
             try:
                 with open(path, "rb") as f:
                     item = pickle.load(f)
+                node_grid(item["graph"])  # build the nearest-node index now, not on the first search
+                edge_count(item["graph"])
                 _prebuilt.append(item)
                 print(
                     f"[GRAPHS] loaded {path.name}: {item['graph'].number_of_nodes():,} nodes "
@@ -896,16 +924,53 @@ def load_road_graph(bbox: tuple, mode: str, ip: str = "unknown"):
     return graph, "download"
 
 
-def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: float,
-                   hazard_list: list[dict] | None = None) -> dict:
-    """CPU-heavy part of /api/route (nearest nodes + three A* runs).
+def edge_count(graph) -> int:
+    """networkx counts MultiDiGraph edges one by one (O(E), ~1 s for Lahore), so count once per graph."""
+    n = graph.graph.get("_edge_count")
+    if n is None:
+        n = graph.graph["_edge_count"] = graph.number_of_edges()
+    return n
 
-    Runs in a worker thread so it does not freeze other requests
-    (login, conditions, ...) while it works.
+
+def prebuilt_covers(bbox: tuple, mode: str) -> bool:
+    """True if a pre-downloaded city map contains the whole box (waits for startup loading)."""
+    start_prebuilt_loading()
+    _prebuilt_ready.wait(timeout=120)
+    return any(item["mode"] == mode and bbox_contains(item["bbox"], bbox) for item in _prebuilt)
+
+
+def route_summary(graph, path, exposure_w, hazards, places, speed_kmh) -> dict:
+    coords, dist_m, exposure, hz = path_geometry_and_totals(graph, path, exposure_w, hazards)
+    return {
+        "coords": coords,
+        "distance_m": dist_m,
+        "duration_min": round(dist_m / 1000.0 / speed_kmh * 60.0, 1),
+        "exposure_score": exposure,
+        "hazards_near": hz,
+        "places": placesmod.places_along(coords, places),
+    }
+
+
+def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: float,
+                   hazard_list: list[dict] | None = None, place_list: list[dict] | None = None,
+                   mode: str = "drive") -> dict:
+    """CPU-heavy part of /api/route: nearest nodes + the A* runs for the three routes.
+
+    shortest:    cost = length                                   (plain A*)
+    safest:      cost = length * (1 + env_risk * road_factor) * (1 + hazard_penalty)
+                 env_risk = live AQI + rain + wind + heat/cold; road_factor = road type; hazards = reports
+    recommended: cost = length * (1 - bonus if next to a liked place) * (1 + hazard_penalty)
+                 tried with bonus 0.55, 0.35, 0.15 until the route is at most 35% (or 400 m) longer
+                 than the shortest, so the detour stays reasonable.
+
+    Each A* run is O((V + E) log V). Runs in a worker thread so other requests are not blocked.
     """
-    start_node = nearest_node(graph, start_lat, start_lon)
-    dest_node = nearest_node(graph, dest_lat, dest_lon)
+    place_list = place_list or []
+    speed = DRIVE_KMH if mode == "drive" else WALK_KMH
+    start_node = nearest_node_fast(graph, start_lat, start_lon)
+    dest_node = nearest_node_fast(graph, dest_lat, dest_lon)
     hazards = HazardLookup(graph, hazard_list or [])
+    liked = placesmod.PlaceLookup(graph, place_list, node_grid(graph))
 
     def length_w(_u, _v, attrs):
         return float(attrs.get("length", 1.0))
@@ -916,6 +981,7 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
         length_m = float(attrs.get("length", 1.0))
         return length_m * (1.0 + env_risk * edge_road_factor(attrs)) * (1.0 + hazards.edge(u, v)[0])
 
+    # 1) shortest, with our own A*, checked against the networkx library version
     t0 = time.perf_counter()
     own_path, _, explored = astar_route(graph, start_node, dest_node, length_w)
     own_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -931,42 +997,60 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
     )
     nx_ms = round((time.perf_counter() - t1) * 1000, 2)
 
-    # Every exposure edge costs at least length * (1 + env_risk * MIN_ROAD_FACTOR),
-    # so scaling the straight-line heuristic by that factor is still admissible
-    # (the route stays optimal) but A* explores fewer nodes.
-    health_scale = 1.0 + env_risk * MIN_ROAD_FACTOR
-    health_path, _, health_explored = astar_route(
-        graph, start_node, dest_node, exposure_w, heuristic_scale=health_scale
-    )
+    # 2) safest. Every exposure edge costs at least length * (1 + env_risk * MIN_ROAD_FACTOR),
+    # so scaling the straight-line heuristic by that factor is still admissible.
+    safe_scale = 1.0 + env_risk * MIN_ROAD_FACTOR
+    t2 = time.perf_counter()
+    safe_path, _, safe_explored = astar_route(graph, start_node, dest_node, exposure_w, heuristic_scale=safe_scale)
+    safe_ms = round((time.perf_counter() - t2) * 1000, 2)
 
-    shortest_coords, shortest_m, shortest_exp, shortest_hz = path_geometry_and_totals(
-        graph, own_path, exposure_w, hazards
-    )
-    health_coords, health_m, health_exp, health_hz = path_geometry_and_totals(
-        graph, health_path, exposure_w, hazards
-    )
+    shortest = route_summary(graph, own_path, exposure_w, hazards, place_list, speed)
+    safest = route_summary(graph, safe_path, exposure_w, hazards, place_list, speed)
+
+    # 3) recommended. Cheapest edge factor is (1 - bonus), so the heuristic is scaled by that
+    # to stay admissible.
+    max_len = max(shortest["distance_m"] * MAX_DETOUR_RATIO, shortest["distance_m"] + MIN_DETOUR_SLACK_M)
+    rec_path, rec_explored, rec_bonus, rec_runs = own_path, 0, 0.0, 0
+    t3 = time.perf_counter()
+    if len(liked):
+        for bonus in RECOMMEND_BONUSES:
+            def rec_w(u, v, attrs, bonus=bonus):
+                length_m = float(attrs.get("length", 1.0))
+                pull = (1.0 - bonus) if liked.near(u, v) else 1.0
+                return length_m * pull * (1.0 + hazards.edge(u, v)[0])
+
+            path, _, n_explored = astar_route(graph, start_node, dest_node, rec_w, heuristic_scale=1.0 - bonus)
+            rec_runs += 1
+            rec_explored += n_explored
+            plen = sum(min(float(d.get("length", 1.0)) for d in graph[u][v].values()) for u, v in zip(path, path[1:]))
+            if plen <= max_len:
+                rec_path, rec_bonus = path, bonus
+                break
+    rec_ms = round((time.perf_counter() - t3) * 1000, 2)
+    recommended = route_summary(graph, rec_path, exposure_w, hazards, place_list, speed)
+
     nx_m = sum(  # library path length, only for the "distances_match" check
         min(float(d.get("length", 1.0)) for d in graph[u][v].values()) for u, v in zip(nx_path, nx_path[1:])
     )
-
     return {
-        "shortest": {
-            "coords": shortest_coords, "distance_m": shortest_m,
-            "exposure_score": shortest_exp, "hazards_near": shortest_hz,
-        },
-        "healthiest": {
-            "coords": health_coords, "distance_m": health_m,
-            "exposure_score": health_exp, "hazards_near": health_hz,
-        },
+        "shortest": shortest,
+        "safest": safest,
+        "recommended": recommended,
         "dsa": {
             "own_astar_ms": own_ms,
             "nx_astar_ms": nx_ms,
             "nodes_explored": explored,
-            "healthiest_nodes_explored": health_explored,
-            "distances_match": abs(shortest_m - nx_m) < 1.0,
+            "safest_ms": safe_ms,
+            "safest_nodes_explored": safe_explored,
+            "recommended_ms": rec_ms,
+            "recommended_nodes_explored": rec_explored,
+            "recommended_astar_runs": rec_runs,
+            "recommended_bonus": rec_bonus,
+            "distances_match": abs(shortest["distance_m"] - nx_m) < 1.0,
             "graph_nodes": graph.number_of_nodes(),
-            "graph_edges": graph.number_of_edges(),
+            "graph_edges": edge_count(graph),
             "hazards_considered": len(hazards.grid),
+            "places_considered": len(liked),
         },
     }
 
@@ -979,6 +1063,7 @@ async def plan_route(
     dest_lat: float = Query(..., ge=-90, le=90),
     dest_lon: float = Query(..., ge=-180, le=180),
     mode: str = Query("drive"),
+    categories: str = Query("", max_length=300, description="Comma-separated place kinds, e.g. cafe,park"),
 ):
     ip = client_ip(request)
     wait = _route_limiter.hit(ip)
@@ -989,33 +1074,38 @@ async def plan_route(
         raise HTTPException(400, "Mode must be 'drive' or 'walk'")
 
     span_m = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
+    bbox = route_bbox(start_lat, start_lon, dest_lat, dest_lon)
     if span_m > MAX_SPAN_M:
-        raise HTTPException(
-            400,
-            f"Start and destination are {span_m / 1000:.1f} km apart. "
-            f"Please pick points within {MAX_SPAN_M / 1000:.0f} km of each other.",
-        )
+        inside_city = await asyncio.to_thread(prebuilt_covers, bbox, mode)
+        limit_m = MAX_SPAN_PREBUILT_M if inside_city else MAX_SPAN_M
+        if span_m > limit_m:
+            raise HTTPException(
+                400,
+                f"Start and destination are {span_m / 1000:.1f} km apart. "
+                f"Please pick points within {limit_m / 1000:.0f} km of each other.",
+            )
 
     mid_lat = (start_lat + dest_lat) / 2.0
     mid_lon = (start_lon + dest_lon) / 2.0
-    bbox = route_bbox(start_lat, start_lon, dest_lat, dest_lon)
+    kinds = placesmod.clean_categories(categories.split(","))
 
     try:
-        cond, (graph, graph_source) = await asyncio.gather(
+        cond, (graph, graph_source), (place_list, places_note) = await asyncio.gather(
             fetch_conditions(mid_lat, mid_lon),
             asyncio.to_thread(load_road_graph, bbox, mode, ip),
+            placesmod.fetch_places(bbox, kinds),
         )
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[ROUTE] road map download failed for {bbox}: {e!r}")
+        print(f"[ROUTE] road map download failed for {bbox}: {type(e).__name__}")
         raise HTTPException(502, "Could not download the road map right now. Please try again in a minute.")
 
     env_risk = compute_env_risk(cond)
     hazard_list = await asyncio.to_thread(load_active_hazards, bbox)
     try:
         result = await asyncio.to_thread(
-            compute_routes, graph, start_lat, start_lon, dest_lat, dest_lon, env_risk, hazard_list
+            compute_routes, graph, start_lat, start_lon, dest_lat, dest_lon, env_risk, hazard_list, place_list, mode
         )
     except (ValueError, nx.NetworkXNoPath):
         raise HTTPException(404, "No road path found between these points. Try picking points on or near a road.")
@@ -1024,10 +1114,14 @@ async def plan_route(
     result["dsa"]["graph_cache_hit"] = graph_source != "download"
     return {
         "mode": mode,
+        "categories": kinds,
+        "places_note": places_note if kinds else None,
+        "places_in_area": len(place_list),
         "conditions": {
             "us_aqi": cond["air"].get("us_aqi"),
             "category": cond["air"].get("category"),
             "temperature_c": cond["weather"].get("temperature_c"),
+            "description": cond["weather"].get("description"),
             "precipitation_mm": cond["weather"].get("precipitation_mm"),
             "wind_kmh": cond["weather"].get("wind_kmh"),
             "env_risk": env_risk,
@@ -1035,6 +1129,48 @@ async def plan_route(
         },
         **result,
     }
+
+
+# ---------- Preferences and place search ----------
+@app.get("/api/place-categories")
+def place_categories():
+    return [{"key": k, "label": v[0]} for k, v in placesmod.PLACE_CATEGORIES.items()]
+
+
+@app.get("/api/preferences")
+def get_preferences(user=Depends(current_user)):
+    with get_db() as conn:
+        row = conn.execute("SELECT categories FROM user_preferences WHERE user_id=?", (user["id"],)).fetchone()
+    if row is None:
+        return {"categories": placesmod.DEFAULT_PREFERENCES, "saved": False}
+    return {"categories": placesmod.clean_categories(row["categories"].split(",")), "saved": True}
+
+
+@app.put("/api/preferences")
+def put_preferences(d: PreferencesIn, user=Depends(current_user)):
+    unknown = [c for c in d.categories if c not in placesmod.PLACE_CATEGORIES]
+    if unknown:
+        raise HTTPException(400, f"Unknown place kind: {str(unknown[0])[:30]}")
+    cats = placesmod.clean_categories(d.categories)
+    with get_db() as conn:
+        conn.execute(
+            """INSERT INTO user_preferences(user_id, categories, updated_at) VALUES (?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET categories=excluded.categories, updated_at=excluded.updated_at""",
+            (user["id"], ",".join(cats), time.time()),
+        )
+        conn.commit()
+    return {"categories": cats, "saved": True}
+
+
+@app.get("/api/geocode")
+async def geocode(request: Request, text: str = Query(..., min_length=2, max_length=100)):
+    wait = _geocode_limiter.hit(client_ip(request))
+    if wait:
+        raise HTTPException(429, "Too many searches. Please wait a moment.")
+    try:
+        return await placesmod.geocode(text)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
 
 
 @app.get("/api/routes")
@@ -1053,7 +1189,7 @@ def list_saved_routes(user=Depends(current_user)):
 def save_route(d: SavedRouteIn, user=Depends(current_user)):
     if d.mode not in ("drive", "walk"):
         raise HTTPException(400, "Invalid mode")
-    if d.strategy not in ("shortest", "healthiest"):
+    if d.strategy not in ("shortest", "safest", "recommended", "healthiest"):
         raise HTTPException(400, "Invalid strategy")
     name = d.name.strip()[:80] or f"Saved {d.strategy} route"
     now = time.time()

@@ -41,6 +41,25 @@ The user asked to set testing aside and finish the necessary backend features fi
 - Added `.env.*` (with `!.env.example`) to `.gitignore`; new "Environment Variables & Secrets" rules in `AGENTS.md`.
 - Note: `frontend/src/App.css` is leftover Vite template CSS and is not imported anywhere.
 
+### 2026-12-17: REBUILD as a Lahore trip planner (due 2026-12-18)
+- Old app (incl. the untested 2026-12-10 UI) archived on branch `old-travelrisk` (pushed). New work on `main`. See `DECISIONS.md` > "Rebuild as a trip planner".
+- Frontend restarted from scratch (build + lint pass; screenshot-checked at 1440x900 and 390x844 with a FAKE logged-in user in a throwaway copy, NOT tested against the real backend):
+  - Libraries: removed `leaflet`, `react-leaflet`; added `tailwindcss` + `@tailwindcss/vite` (v4), `three`, `maplibre-gl` (not used yet).
+  - `src/components/Globe.jsx`: own three.js dotted globe (9,027 land dots from Natural Earth via `scripts/make_land_dots.py` -> `src/data/landDots.json`), violet rim + glow, pulsing Lahore marker with a clickable "Lahore · Available now" pill, "soon" pills (Islamabad, Karachi, Dubai, Istanbul, London, Tokyo), flowing arcs (thin tubes), drag with inertia, auto-spin, fly-in to Lahore then opens `/planner`.
+  - `src/components/Layout.jsx`: header + sidebar are TEMPORARY (the user's header/sidebar references were the footer image by mistake); footer follows the footer reference (link columns, data sources, giant faded wordmark).
+  - `src/pages/Auth.jsx`: log in, sign up, verify code (60 s resend countdown), forgot password, all on the existing backend endpoints.
+  - `src/pages/Dashboard.jsx` (globe in the middle, "Only Lahore, Pakistan is available for now"), `src/pages/Misc.jsx` (public home with globe, "coming next" placeholders, 404).
+  - Planner, Saved routes, Hazards, Preferences and Profile are placeholders.
+- **Lahore drive map downloaded** (2026-12-17 03:04): `backend/graphs/lahore_drive.pkl`, 116,156 nodes, 302,956 edges, 44 MB (took 70 min; Overpass was slow).
+- **Trip planner backend** (offline-tested: 25/25 checks on a fake grid + throwaway DB, and timed on the real Lahore graph):
+  - `/api/route` now returns `shortest`, `safest` (old "healthiest": hazards + weather + AQI + road type) and `recommended` (roads within 120 m of liked places are cheaper; detour capped at 35% or 400 m), each with `duration_min` and `places` along it. Trips up to 35 km when inside the Lahore map.
+  - New `backend/places.py`: Geoapify Places (cached in our `LRUCache`), `PlaceLookup`, `places_along`, place search. Works without a key (routes still come back, with a note).
+  - New `user_preferences` table, `GET/PUT /api/preferences`, `GET /api/place-categories`, `GET /api/geocode` (search inside Lahore). CORS allows PUT.
+  - Speed-ups: `node_grid` + `nearest_node_fast` (SpatialGrid of road nodes, built once at startup), A* heuristic cache, edge count cached. Real Lahore timings: short trip 0.2 s; ~17 km cross-city trip ~7 s for all three routes (own A* 1.1 s, networkx 0.6 s, safest 1.8 s, recommended 2.9 s).
+  - Checks: own A* == networkx distance on all real trips; recommended A* == Dijkstra optimum on 100 random pairs; `places_along` == brute force; preferences endpoints; real `app.db` untouched.
+- **Trip planner UI** (`/planner`, build + lint pass, screenshot-checked with a REAL Lahore route + FAKE places, NOT yet tested against the running backend): MapLibre map with OpenFreeMap dark tiles, 3D buildings, tilt + fly-in, draggable A/B pins, click-to-set, Geoapify search box, landmark quick picks, "My location", per-trip place chips + "Save as default", 3 glowing route lines (click a line or card to select), route cards (time, km, exposure vs shortest, hazards, places), "On the way" place list (click to fly there), hazard markers, save route, air/weather box with Open-Meteo + CAMS credit, DSA details. `/preferences` page.
+  - Fixed: MapLibre v6 worker did not load in the Vite build (`setWorkerUrl` + `?worker&url`, `worker.format: 'es'`); map was 0 px tall because `maplibre-gl.css` beats Tailwind v4 layered classes (inline style).
+
 ## Time complexity summary (DSA)
 | Structure / algorithm | Where | Time | Space |
 |---|---|---|---|
@@ -50,23 +69,24 @@ The user asked to set testing aside and finish the necessary backend features fi
 | `SlidingWindowLimiter.hit` | `dsa.py` | `O(1)` amortized | `O(keys * limit)` |
 | `SpatialGrid` insert / query_radius | `dsa.py` | `O(1)` / `O(c + k + m log m)` | `O(N)` |
 | `nearest_node` | `dsa.py` | `O(V)` | `O(1)` |
+| `node_grid` (build) / `nearest_node_fast` | `dsa.py` | `O(V)` once / `O(c + k)` | `O(V)` |
+| `PlaceLookup` build / `near` | `places.py` | `O(P * (c + k))` / `O(1)` | `O(nodes near places)` |
+| `places_along` | `places.py` | `O(R + P * (c + k))` | `O(R)` |
+| `compute_routes` (all 3 routes) | `main.py` | up to 5 A* runs: `O((V + E) log V)` each | `O(V)` |
 | `HazardLookup.edge` (memoised) | `main.py` | `O(c + k)` first time, `O(1)` after | `O(edges seen)` |
 
 ## Active Troubleshooting
-- **Lahore map not downloaded yet.** Public Overpass servers were failing all session on 2026-12-07: overpass-api.de 502 Bad Gateway for ~50 min; kumi.systems, private.coffee, maps.mail.ru and openstreetmap.ru also failed. `prepare_graphs.py` was stopped by request; `backend/graphs/` does not exist. Some pieces are cached in `backend/cache/` (~20 MB), so a re-run resumes. Until the file exists, Lahore routes still download live and may be very slow or fail with "Could not download the road map right now".
-- **"My location" inaccurate on desktop** is expected (no GPS, Wi-Fi/IP guess). The UI shows an accuracy circle and asks the user to drag pin A. Not yet browser-checked.
-- **After restarting uvicorn with the new code, everyone is logged out once** (new token format) and old unused OTPs stop working (new HMAC format); use "Resend code". Expected, not a bug.
+- **Not yet tested against the running backend:** the new planner, preferences, and Geoapify (the user has not confirmed the key yet). Restart uvicorn after adding `GEOAPIFY_API_KEY` (it does not reload `.env`).
+- **Server start takes ~10 s in the background** to load `lahore_drive.pkl` and build the node grid; the first route search waits for it.
+- **Long cross-city trips take ~7 s** (pure-Python A* x 4-5 runs on 116k nodes). The UI shows a seconds counter. Possible later speed-up: skip the networkx comparison or run it only on request.
+- **Headless Firefox screenshots show WebGL (globe, map) as blank.** Screenshot tool limit; copying the canvas to an image shows them drawn.
+- Walk mode: no pre-built walk map, so the planner is drive-only for now.
 
 ## Next steps (in this order)
-1. Re-run the Lahore download (from `backend/`, venv active): `python prepare_graphs.py` (or `--modes drive` first, it is smaller). Optional check first: if https://overpass-api.de/api/status loads in a browser, the server is back. Then restart uvicorn and look for `[GRAPHS] loaded lahore_drive.pkl ...`.
-2. Gmail setup: turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, add `SMTP_USER=` and `SMTP_PASS=` to `backend/.env`, restart uvicorn, and check for `[EMAIL] Sending verification codes from ...` (not `DEV MODE`).
-3. Browser test checklist (`http://localhost:5173`):
-   - Auth: sign up with a real address (`name+t1@gmail.com`), code arrives (check Spam); wrong code shows "N attempts left"; "Resend in 60s" countdown; log in, log out, log back in; 5 wrong passwords show the 15-min lock message.
-   - Dashboard: click A then B in Lahore, Find routes, Healthier vs Shortest cards and lines, drag pins, Drive/Walk, "My location" pans the map, save / Show / delete a saved route, "More details" and "Technical details" open, city dropdown moves the map.
-   - Swagger (`http://127.0.0.1:8000/docs`): `/api/route` gives 429 after 20 quick calls.
-   - New (session 2): Forgot password (`/forgot`: code arrives, wrong code shows attempts left, new password logs in, old tab is logged out). Hazards: report at pin A, it appears in the list, delete it, a flood report on the healthier line makes the next search pick a different line.
-4. Fix whatever the tests find, then make a normal (non-WIP) commit and push.
-5. Decide on the LLM agent + MCP (needs `anthropic` + `mcp` packages and an API key; ask the user first).
+1. User: Geoapify key in `backend/.env`, restart uvicorn and `npm run dev`, then test the planner (see the testing steps given on 2026-12-17).
+2. User: send the real header and sidebar references (the ones sent were the footer image).
+3. Saved routes page (list, "Show on map" opens the planner), Hazards page (map + report form), Profile page.
+4. Fix what testing finds, update README/demo notes, commit + push.
 
 ## Backlog (documented, NOT built; add later)
 **Security (postponed by the user on 2026-12-07):**

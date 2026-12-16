@@ -237,6 +237,8 @@ def astar_route(
     A tighter (larger) scale makes A* explore far fewer nodes.
     Time complexity: O((V + E) log V) where V = nodes, E = directed edges.
     Space complexity: O(V).
+    The heuristic of each node is computed once and kept in a dict (a node can be
+    pushed several times), which saves many Haversine calls on big city graphs.
     Returns: (node_path, total_cost, nodes_explored).
     """
     if start == goal:
@@ -246,9 +248,15 @@ def astar_route(
     goal_lat = goal_data["y"]
     goal_lon = goal_data["x"]
 
+    h_cache: dict[Any, float] = {}
+
     def heuristic(node_id: Any) -> float:
-        nd = graph.nodes[node_id]
-        return haversine_m(nd["y"], nd["x"], goal_lat, goal_lon) * heuristic_scale
+        h = h_cache.get(node_id)
+        if h is None:
+            nd = graph.nodes[node_id]
+            h = haversine_m(nd["y"], nd["x"], goal_lat, goal_lon) * heuristic_scale
+            h_cache[node_id] = h
+        return h
 
     open_heap = MinHeap()
     open_heap.push(heuristic(start), start)
@@ -341,3 +349,31 @@ class SpatialGrid:
                         out.append((d, item))
         out.sort(key=lambda pair: pair[0])
         return out
+
+
+def node_grid(graph: Any) -> SpatialGrid:
+    """SpatialGrid of all road nodes, built once per graph and kept in graph.graph.
+
+    Build: O(V), once. After that, nearest_node_fast is about O(c + k) per lookup
+    instead of O(V)."""
+    grid = graph.graph.get("_node_grid")
+    if grid is None:
+        grid = SpatialGrid()
+        for node_id, data in graph.nodes(data=True):
+            grid.insert(data["y"], data["x"], node_id)
+        graph.graph["_node_grid"] = grid
+    return grid
+
+
+def nearest_node_fast(graph: Any, lat: float, lon: float) -> Any:
+    """Closest road node using node_grid: search 250 m, then 1 km, then 4 km around the point.
+
+    query_radius returns ALL nodes within the radius sorted by distance, so the first hit
+    is the true nearest node. Falls back to the O(V) scan only if nothing is within 4 km.
+    Time: O(c + k + m log m) for c cells, k nodes in them, m matches."""
+    grid = node_grid(graph)
+    for radius in (250.0, 1000.0, 4000.0):
+        hits = grid.query_radius(lat, lon, radius)
+        if hits:
+            return hits[0][1]
+    return nearest_node(graph, lat, lon)
