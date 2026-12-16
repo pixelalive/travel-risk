@@ -1,7 +1,9 @@
 # PRD: TravelRisk
 
 ## Goal
-Help people choose healthier routes by combining live weather and air quality with route planning. Built as a DSA semester project (due end of Dec 2026). Topic and language were open, but it must be a scalable full application.
+**Redefined 2026-12-17 (rebuild, see `DECISIONS.md`):** a trip planner for Lahore with three routes: shortest, shortest + safest (avoids hazard reports, bad weather, poor air, risky roads), and recommended (passes near places the user likes). The dashboard after login shows a spinning 3D globe; only Lahore, Pakistan is available for now. The sections below describe the OLD app and will be rewritten.
+
+Old goal: help people choose healthier routes by combining live weather and air quality with route planning. Built as a DSA semester project (due 2026-12-18, confirmed by the user on 2026-12-17). Topic and language were open, but it must be a scalable full application.
 
 ## Target user
 People planning trips who care about air-quality and weather exposure (matches the landing page copy in `frontend/src/App.jsx`: "choose healthier, safer ways to get around" with air quality and weather in mind).

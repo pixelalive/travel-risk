@@ -36,6 +36,14 @@
 - **Scope rule (user, 2026-12-07):** build only the necessary backend features now. Extra security and UI polish come later and are listed in `PROGRESS.md` > Backlog. New UI for new features is a plain placeholder only.
 - **LLM agent + MCP not built yet.** It needs new dependencies (`anthropic`, `mcp`) and an API key, so it waits for the user's go-ahead.
 
+## Rebuild as a trip planner (2026-12-17)
+- **New idea:** a trip planner for Lahore with 3 routes: shortest; shortest + safest (avoids user hazard reports, bad weather, poor air quality, risky road types); recommended (passes near places matching the user's preferences, within a capped detour). Preferences are saved in the profile and can be changed per trip.
+- **Fresh code on `main`; the old app is archived on the `old-travelrisk` branch.** Same stack (FastAPI + SQLite + React/Vite, JWT + email OTP). Because the project is due 2026-12-18, the already-tested `dsa.py` and the login/OTP backend are copied in rather than retyped (the user did not object).
+- **Dashboard after login:** a spinning 3D globe with a Lahore pin labelled "Available now: Lahore, Pakistan" (other places "coming soon"). Clicking Lahore zooms into the trip planner.
+- **UI must be 3D, interactive and impressive.** The user supplies a reference (picture, link or code) for each component. Any library a reference needs is asked about first.
+- **Card-free map and places stack (user choice):** `maplibre-gl` (replaces Leaflet; tilted 3D map with buildings) + **OpenFreeMap** tiles (free, no key) + **Geoapify Places API** (free tier, email sign-up, OSM data; key `GEOAPIFY_API_KEY` in `backend/.env`, called only from the backend). Roads and routing stay OpenStreetMap + our own A*. Attribution: © OpenStreetMap contributors, OpenFreeMap, Powered by Geoapify, Open-Meteo, CAMS.
+- **Not chosen: Google Maps Platform** (Maps JavaScript API + Places API (New)). It needs a billing card, which the user did not want to add. Its terms (3.2.3(e), Places B.15.2) also forbid showing Places data on a non-Google map, and Google routes would have replaced our own A*.
+
 ## Rejected or avoided (do not re-suggest)
 - **Next.js:** adds many new concepts, and SSR is not needed here. React + Vite is simpler.
 - **Python 3.14 (system) for the project:** too new. `osmnx` and its dependencies may lag. Use the 3.12 venv.

@@ -59,6 +59,7 @@ Hazard kinds (`HAZARD_TYPES` in `main.py`): label, penalty, lifetime: smoke 1.5 
 - `JWT_SECRET` (REQUIRED, 32+ characters; the server refuses to start otherwise)
 - `SMTP_USER` (Gmail address)
 - `SMTP_PASS` (Gmail 16-character app password; spaces are removed automatically)
+- `GEOAPIFY_API_KEY` (Geoapify Places API key for nearby places on the recommended route; backend only, never sent to the browser; added 2026-12-17)
 If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are printed to the uvicorn terminal as `[DEV] Email not configured. OTP for <email>: <code>`. If they are set and Gmail fails, the code is NOT printed. The API returns 503 and the code is cleared, so the user retries.
 
 ## Pydantic models (`main.py`)
