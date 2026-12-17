@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
+from typing import Literal
 
 import bcrypt
 import httpx
@@ -35,8 +36,10 @@ except ImportError:
                      nearest_node_fast, node_grid)
 
 try:
+    from backend import assistant as assistantmod
     from backend import places as placesmod
 except ImportError:
+    import assistant as assistantmod
     import places as placesmod
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -80,11 +83,19 @@ _DUMMY_HASH = bcrypt.hashpw(secrets.token_bytes(16), bcrypt.gensalt())
 @asynccontextmanager
 async def lifespan(_app):
     if EMAIL_ENABLED:
-        print(f"[EMAIL] Sending verification codes from {SMTP_USER} via Gmail")
+        user, _, domain = SMTP_USER.partition("@")
+        masked = f"{user[:2]}***@{domain}"  # don't show the full address in logs/screenshots
+        print(f"[EMAIL] Gmail is set up: sign-up and password-reset codes will be emailed from {masked} (nothing is sent now)")
     else:
         print("[EMAIL] SMTP_USER/SMTP_PASS not set: DEV MODE, codes are printed here instead of emailed")
     start_prebuilt_loading()  # load pre-downloaded city maps in the background
+    ai_check = asyncio.create_task(_log_ai_check())  # free "list models" request; doesn't delay startup
     yield
+    ai_check.cancel()
+
+
+async def _log_ai_check():
+    print(await assistantmod.check_key())
 
 
 app = FastAPI(lifespan=lifespan)
@@ -232,6 +243,28 @@ class ChangePasswordIn(BaseModel):
 
 class DeleteAccountIn(BaseModel):
     password: str = Field(max_length=200)
+
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]  # the client can't send "system" or forged "tool" messages
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class PointIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    label: str = Field(default="", max_length=120)
+
+
+class AssistantContextIn(BaseModel):
+    start: PointIn | None = None
+    dest: PointIn | None = None
+    categories: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AssistantIn(BaseModel):
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=40)
+    context: AssistantContextIn = Field(default_factory=AssistantContextIn)
 
 
 class HazardIn(BaseModel):
@@ -1233,17 +1266,10 @@ def compute_routes(graph, start_lat, start_lon, dest_lat, dest_lon, env_risk: fl
     }
 
 
-@app.get("/api/route")
-async def plan_route(
-    request: Request,
-    start_lat: float = Query(..., ge=-90, le=90),
-    start_lon: float = Query(..., ge=-180, le=180),
-    dest_lat: float = Query(..., ge=-90, le=90),
-    dest_lon: float = Query(..., ge=-180, le=180),
-    mode: str = Query("drive"),
-    categories: str = Query("", max_length=300, description="Comma-separated place kinds, e.g. cafe,park"),
-):
-    ip = client_ip(request)
+async def build_routes(start_lat: float, start_lon: float, dest_lat: float, dest_lon: float,
+                       mode: str, kinds: list[str], ip: str) -> dict:
+    """Shared by GET /api/route and the trip assistant: rate limit, map, live data, our A*.
+    Raises HTTPException with a friendly message on any problem."""
     wait = _route_limiter.hit(ip)
     if wait:
         when = f"{math.ceil(wait)} seconds" if wait <= 90 else f"{math.ceil(wait / 60)} minutes"
@@ -1265,8 +1291,6 @@ async def plan_route(
 
     mid_lat = (start_lat + dest_lat) / 2.0
     mid_lon = (start_lon + dest_lon) / 2.0
-    kinds = placesmod.clean_categories(categories.split(","))
-
     try:
         cond, (graph, graph_source), (place_list, places_note) = await asyncio.gather(
             fetch_conditions(mid_lat, mid_lon),
@@ -1307,6 +1331,20 @@ async def plan_route(
         },
         **result,
     }
+
+
+@app.get("/api/route")
+async def plan_route(
+    request: Request,
+    start_lat: float = Query(..., ge=-90, le=90),
+    start_lon: float = Query(..., ge=-180, le=180),
+    dest_lat: float = Query(..., ge=-90, le=90),
+    dest_lon: float = Query(..., ge=-180, le=180),
+    mode: str = Query("drive"),
+    categories: str = Query("", max_length=300, description="Comma-separated place kinds, e.g. cafe,park"),
+):
+    kinds = placesmod.clean_categories(categories.split(","))
+    return await build_routes(start_lat, start_lon, dest_lat, dest_lon, mode, kinds, client_ip(request))
 
 
 # ---------- Preferences and place search ----------
@@ -1528,3 +1566,152 @@ def delete_hazard(hazard_id: int, user=Depends(current_user)):
     if not deleted:
         raise HTTPException(404, "Hazard report not found")
     return {"ok": True}
+
+
+# ---------- Trip assistant (DeepSeek + our tools) ----------
+ASSISTANT_HISTORY = 12  # recent messages sent to the model (keeps cost and context small)
+_assistant_user_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)     # messages per user per hour
+_assistant_global_limiter = SlidingWindowLimiter(limit=300, window_seconds=86400)  # all users per day (protects credit)
+
+
+def in_lahore(lat: float, lon: float) -> bool:
+    west, south, east, north = placesmod.LAHORE_BBOX
+    return west <= lon <= east and south <= lat <= north
+
+
+def _num(args: dict, key: str) -> float:
+    val = float(args[key])  # KeyError / TypeError / ValueError are handled by the caller
+    if not math.isfinite(val):
+        raise ValueError(key)
+    return val
+
+
+def route_brief(r: dict, base_exposure: float) -> dict:
+    """A short, number-only summary of one route for the model (no coordinates: saves tokens)."""
+    labels = {k: v[0] for k, v in placesmod.PLACE_CATEGORIES.items()}
+    return {
+        "distance_km": round(r["distance_m"] / 1000, 1),
+        "minutes": round(r["duration_min"]),
+        "exposure_vs_shortest_pct": round((r["exposure_score"] / base_exposure - 1) * 100) if base_exposure else 0,
+        "hazards_near": r["hazards_near"],
+        "places_on_the_way": [f"{p['name']} ({labels.get(p.get('kind'), p.get('kind'))})" for p in r["places"][:5]],
+    }
+
+
+def make_assistant_tools(ip: str, saved_kinds: list[str]) -> dict:
+    """The assistant's tools: thin wrappers around the same code the app's pages use.
+    Every tool checks its inputs, keeps to Lahore, and returns {"error": ...} instead of raising."""
+
+    async def search_place(args, state):
+        q = str(args.get("query", "")).strip()[:100]
+        if len(q) < 2:
+            return {"error": "The search text is too short."}
+        if _geocode_limiter.hit(ip):
+            return {"error": "Too many place searches right now. Try again in a minute."}
+        try:
+            found = await placesmod.geocode(q)
+        except RuntimeError as e:
+            return {"error": str(e)}
+        matches = [{"name": f["name"], "address": f["address"], "lat": round(f["lat"], 6), "lon": round(f["lon"], 6)} for f in found[:5]]
+        return {"matches": matches} if matches else {"matches": [], "note": "No match inside Lahore."}
+
+    async def plan_routes(args, state):
+        try:
+            s_lat, s_lon, d_lat, d_lon = (_num(args, k) for k in ("start_lat", "start_lon", "dest_lat", "dest_lon"))
+        except (KeyError, TypeError, ValueError):
+            return {"error": "start_lat, start_lon, dest_lat and dest_lon must all be numbers."}
+        if not (in_lahore(s_lat, s_lon) and in_lahore(d_lat, d_lon)):
+            return {"error": "Both points must be inside Lahore."}
+        prefer = args.get("prefer") if args.get("prefer") in ("shortest", "safest", "recommended") else "shortest"
+        cats = args.get("categories")
+        kinds = placesmod.clean_categories(cats) if isinstance(cats, list) and cats else saved_kinds
+        try:
+            r = await build_routes(s_lat, s_lon, d_lat, d_lon, "drive", kinds, ip)
+        except HTTPException as e:
+            return {"error": e.detail}
+        state.update(
+            route=r,
+            start={"lat": s_lat, "lon": s_lon, "label": str(args.get("start_name") or "Start")[:80]},
+            dest={"lat": d_lat, "lon": d_lon, "label": str(args.get("dest_name") or "Destination")[:80]},
+            strategy=prefer,
+            categories=kinds,
+        )
+        base = r["shortest"]["exposure_score"]
+        c = r["conditions"]
+        return {
+            "shown_on_map": prefer,
+            "routes": {k: route_brief(r[k], base) for k in ("shortest", "safest", "recommended")},
+            "place_types_used": kinds,
+            "places_note": r.get("places_note"),
+            "conditions": {"us_aqi": c["us_aqi"], "air": c["category"], "temperature_c": c["temperature_c"], "weather": c["description"]},
+        }
+
+    async def get_conditions(args, state):
+        try:
+            lat, lon = _num(args, "lat"), _num(args, "lon")
+        except (KeyError, TypeError, ValueError):
+            return {"error": "lat and lon must be numbers."}
+        if not in_lahore(lat, lon):
+            return {"error": "Only places inside Lahore are supported."}
+        try:
+            c = await fetch_conditions(lat, lon)
+        except HTTPException as e:
+            return {"error": e.detail}
+        return {"air": c["air"], "weather": c["weather"], "source": c["source"]}
+
+    async def hazards_near(args, state):
+        try:
+            lat, lon = _num(args, "lat"), _num(args, "lon")
+            radius = min(5.0, max(0.5, float(args.get("radius_km", 2))))
+        except (KeyError, TypeError, ValueError):
+            return {"error": "lat and lon must be numbers."}
+        if not in_lahore(lat, lon):
+            return {"error": "Only places inside Lahore are supported."}
+        rows = await asyncio.to_thread(list_hazards, lat=lat, lon=lon, radius_km=radius)
+        now = time.time()
+        return {
+            "count": len(rows),
+            "hazards": [
+                {
+                    "type": h["label"],
+                    "note_written_by_a_user": h["note"][:150],
+                    "distance_m": h["distance_m"],
+                    "reported_min_ago": round((now - h["created_at"]) / 60),
+                    "expires_in_min": round((h["expires_at"] - now) / 60),
+                }
+                for h in rows[:10]
+            ],
+        }
+
+    return {"search_place": search_place, "plan_routes": plan_routes, "get_conditions": get_conditions, "list_hazards": hazards_near}
+
+
+@app.get("/api/assistant/status")
+def assistant_status(user=Depends(current_user)):
+    """Is the assistant switched on? (Only says whether a key is set; never returns it.)"""
+    return {"enabled": assistantmod.enabled()}
+
+
+@app.post("/api/assistant")
+async def assistant_chat(d: AssistantIn, request: Request, user=Depends(current_user)):
+    """One chat turn. The client sends the visible conversation (user/assistant text only) and
+    the planner state; the answer may include a planned route for the map."""
+    if not assistantmod.enabled():
+        raise HTTPException(503, "The trip assistant is off: DEEPSEEK_API_KEY is not set in backend/.env.")
+    history = [m.model_dump() for m in d.messages][-ASSISTANT_HISTORY:]
+    if history[-1]["role"] != "user":
+        raise HTTPException(400, "The last message must be from you.")
+    wait = _assistant_user_limiter.hit(user["id"])
+    if wait:
+        raise HTTPException(429, f"You've sent a lot of messages. Please wait {math.ceil(wait / 60)} minute(s).")
+    if _assistant_global_limiter.hit("all"):
+        raise HTTPException(429, "The assistant has reached today's limit. Please plan with the form instead.")
+
+    ctx = d.context.model_dump()
+    saved_kinds = placesmod.clean_categories(ctx["categories"])
+    labels = {k: v[0] for k, v in placesmod.PLACE_CATEGORIES.items()}
+    first_name = (user["name"] or "").split(" ")[0][:40]
+    try:
+        return await assistantmod.run(history, ctx, make_assistant_tools(client_ip(request), saved_kinds), labels, first_name)
+    except assistantmod.AssistantError as e:
+        raise HTTPException(e.status, e.message)

@@ -68,6 +68,9 @@ The user asked to set testing aside and finish the necessary backend features fi
 - **Preferences: more place kinds + "Most chosen"** (2026-12-17): 16 kinds in 4 groups (Food & drink, Outdoors & sport, Culture, Practical). New: restaurants, sports & stadiums, gyms, family fun, libraries, petrol stations, pharmacies, hospitals (all Geoapify keys verified in their docs). `/api/place-categories` now also returns `group`, `chosen_by` and `share` (% of users with saved preferences); the page shows the top 4 with bars. Icons on the planner chips too. Default for new users: restaurants, cafes, parks.
 - **Logo** (2026-12-17): route from a start dot to a destination pin with a faint orbit ring, purple gradient tile. `LogoMark` in `Layout.jsx` (header, footer, auth pages), `public/favicon.svg` (tab icon + loading screen).
 - **Professional OTP email** (2026-12-17): branded HTML email (header with logo, greeting by first name, big spaced code box, expiry, "keep it private", "if this wasn't you") plus a plain-text version for simple email apps; Date + Message-ID headers. Built by `build_otp_email()` so it can be previewed/tested without sending. The user's name is HTML-escaped.
+- **Trip assistant** (2026-12-17; backend tested offline with a FAKE DeepSeek, screenshot-checked with a fake reply; NOT yet tried with the real key, to save the user's credit): ✨ button on the planner opens a chat panel with suggested prompts ("Safest way from Liberty Market to Badshahi Mosque", "...past a good cafe", "Fastest route...", "Is the air OK...", "Any hazards near..."; plus "Plan my A → B trip past a park" when A and B are set). The model calls our tools (search place, plan routes with our A*, conditions, hazards); the planned route appears on the map with A/B filled in and can be saved. Shows the tool steps, a "thinking" timer, friendly errors with "Try again", and keeps the chat for the browser session. Startup log line checks the key for free.
+  - Refactor: the route search moved from the `/api/route` handler into `build_routes()` (shared with the assistant). All earlier checks still pass.
+  - Offline test: **73/73 pass** (24 new assistant checks: tool loop, route from our A*, ids answered, compact results, caps, forged roles refused, Lahore-only, errors, rate limit, no key).
 - **Profile page** (`/profile`, 2026-12-17; build passes, screenshot-checked with FAKE data, backend tested offline): identity card (initials avatar with a spinning gradient ring, email verified, member since), stats (saved routes, km saved, active hazard reports, favourite place types; each links to its page), saved routes by type bars, places you like, change name, change password (needs the current one; logs out other devices, this one stays logged in), log out of all devices, delete account (password + type DELETE; removes the user's routes, hazards and preferences too). Wrong current passwords count towards the same 5-try lock as login.
 - Offline test after the profile work: **49/49 pass** (new: profile stats, rename, password rules, wrong current password, old token dead after change, login with new password, delete account removes all data, lockout after 5 wrong passwords).
 - Offline test (`test_trip.py`, throwaway DB): **35/35 pass** (new: categories + counts, new kinds map back from Geoapify, email parts + escaping, hazard report/list/mine/remove, unknown kind rejected).
@@ -91,17 +94,18 @@ The user asked to set testing aside and finish the necessary backend features fi
 | `HazardLookup.edge` (memoised) | `main.py` | `O(c + k)` first time, `O(1)` after | `O(edges seen)` |
 
 ## Active Troubleshooting
-- **Not yet tested against the running backend:** the new planner, preferences, and Geoapify (the user has not confirmed the key yet). Restart uvicorn after adding `GEOAPIFY_API_KEY` (it does not reload `.env`).
+- **Not yet tested against the running backend:** the new planner and preferences (Geoapify key confirmed working on 2026-12-17). Restart uvicorn after adding `GEOAPIFY_API_KEY` (it does not reload `.env`).
 - **Server start takes ~10 s in the background** to load `lahore_drive.pkl` and build the node grid; the first route search waits for it.
 - **Long cross-city trips take ~7 s** (pure-Python A* x 4-5 runs on 116k nodes). The UI shows a seconds counter. Possible later speed-up: skip the networkx comparison or run it only on request.
 - **Headless Firefox screenshots show WebGL (globe, map) as blank.** Screenshot tool limit; copying the canvas to an image shows them drawn.
 - Walk mode: no pre-built walk map, so the planner is drive-only for now.
 
 ## Next steps (in this order)
-1. User: Geoapify key in `backend/.env`, restart uvicorn and `npm run dev`, then test the planner (see the testing steps given on 2026-12-17).
+1. ~~Geoapify key~~ DONE 2026-12-17: the user confirmed the key works (search + places).
 2. User: send the real header and sidebar references (the ones sent were the footer image).
 3. User: test Saved routes, Hazard reports, Preferences, and the new email (only if SMTP is set up; otherwise the code is printed in the uvicorn terminal as before).
 4. User: test the Profile page (rename, change password, and delete only a throwaway account).
+4b. User: test the Trip assistant with the real DeepSeek key (a few messages; check the `[AI]` startup line first).
 5. Fix what testing finds, update README/demo notes, commit + push.
 
 ## Backlog (documented, NOT built; add later)

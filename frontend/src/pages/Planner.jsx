@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import PlannerMap from "../components/PlannerMap.jsx";
+import TripAssistant from "../components/TripAssistant.jsx";
 import { Alert } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
 import { CATEGORY_ICONS, FALLBACK_CATEGORIES, LAHORE_CENTER, LANDMARKS, ROUTE_KINDS, aqiTone, inLahore, km, mins } from "../lib/trip.js";
@@ -152,6 +153,7 @@ export default function Planner() {
   const [saveName, setSaveName] = useState("");
   const [saveMsg, setSaveMsg] = useState("");
   const lastSearch = useRef(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
 
   useEffect(() => {
     api("/place-categories").then(setCategories).catch(() => {});
@@ -279,10 +281,27 @@ export default function Planner() {
     }
   };
 
+  // A route planned by the trip assistant: show it exactly like a normal search result.
+  const applyAssistantRoute = useCallback((p) => {
+    setNotice("");
+    setError("");
+    setSaveMsg("");
+    setStart(p.start);
+    setDest(p.dest);
+    setActive("dest");
+    if (p.categories) setChosen(p.categories);
+    setResult(p.route);
+    setConditions(p.route.conditions);
+    setSelected(p.strategy);
+    lastSearch.current = { start: p.start, dest: p.dest };
+    setSaveName(`${p.start.label} → ${p.dest.label}`.slice(0, 80));
+  }, []);
+
   const fitPadding = useMemo(() => {
     const wide = typeof window !== "undefined" && window.innerWidth >= 1024;
-    return wide ? { top: 60, bottom: 60, left: 440, right: 70 } : { top: 40, bottom: 40, left: 30, right: 30 };
-  }, []);
+    if (!wide) return { top: 40, bottom: 40, left: 30, right: 30 };
+    return { top: 60, bottom: 60, left: 440, right: assistantOpen ? 430 : 70 }; // keep routes clear of the chat panel
+  }, [assistantOpen]);
 
   const shownPlaces = result?.[selected]?.places ?? [];
 
@@ -491,6 +510,13 @@ export default function Planner() {
           </details>
         )}
       </aside>
+
+      <TripAssistant
+        open={assistantOpen}
+        onOpenChange={setAssistantOpen}
+        context={{ start, dest, categories: chosen }}
+        onRoute={applyAssistantRoute}
+      />
     </div>
   );
 }

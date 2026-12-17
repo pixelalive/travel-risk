@@ -70,6 +70,8 @@ No row = defaults `cafe, park, food`.
 - `SMTP_USER` (Gmail address)
 - `SMTP_PASS` (Gmail 16-character app password; spaces are removed automatically)
 - `GEOAPIFY_API_KEY` (Geoapify Places API key for nearby places on the recommended route; backend only, never sent to the browser; added 2026-12-17)
+- `DEEPSEEK_API_KEY` (trip assistant; DeepSeek chat API key, backend only, never printed or sent to the browser; empty = assistant off; added 2026-12-17)
+- `DEEPSEEK_MODEL` (optional, default `deepseek-flash`; the startup log lists the models the key can use)
 If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are printed to the uvicorn terminal as `[DEV] Email not configured. OTP for <email>: <code>`. If they are set and Gmail fails, the code is NOT printed. The API returns 503 and the code is cleared, so the user retries.
 
 ## Pydantic models (`main.py`)
@@ -79,6 +81,8 @@ If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are pr
 - `EmailIn {email: EmailStr}`
 - `ResetPasswordIn {email: EmailStr, otp: str, new_password: str}` (same password rules as sign-up)
 - `HazardIn {kind: str, lat: float (-90..90), lon: float (-180..180), note: str (<=200, default "")}`
+- `AssistantIn {messages: [ChatMessageIn] (1-40), context: {start?: PointIn, dest?: PointIn, categories: [str] (<=20)}}`; `ChatMessageIn {role: "user"|"assistant", content: str (1-2000)}` (no system/tool roles from the client); `PointIn {lat, lon, label (<=120)}`
+- `ProfileIn {name}`, `ChangePasswordIn {current_password, new_password}`, `DeleteAccountIn {password}`
 - `SavedRouteIn {name: str (<=200), mode: str, strategy: str, start_lat/dest_lat: float (-90..90), start_lon/dest_lon: float (-180..180), distance_m: float (0..1e6), exposure_score: float (>=0)}`
 
 ## Auth
@@ -133,6 +137,11 @@ Route costs (`compute_routes` in `main.py`):
 - shortest: `length`
 - safest: `length * (1 + env_risk * road_factor) * (1 + hazard_penalty)`; `env_risk` = AQI/100 + rain + wind + heat/cold
 - recommended: `length * (1 - bonus if the edge touches a node within 120 m of a liked place) * (1 + hazard_penalty)`; bonus tried 0.55, 0.35, 0.15 until the route is at most max(1.35 x shortest, shortest + 400 m); no liked places = same as shortest
+Trip assistant (`backend/assistant.py` + `make_assistant_tools` in `main.py`):
+- `GET /assistant/status` (Bearer) -> `{enabled}` (whether a key is set; never the key).
+- `POST /assistant` (Bearer; 20 messages per user per hour, 300 per day for everyone) with `AssistantIn` -> `{reply, steps: [tool names], route?, start?, dest?, strategy?, categories?}`. `route` has the same shape as `GET /route`. Errors: 400 last message not from the user, 422 bad roles, 429 limits, 503 no key / key rejected / no credit, 502/504 DeepSeek problems (friendly `detail` text).
+- DeepSeek `POST https://api.deepseek.com/chat/completions` (OpenAI format), `temperature 0.3`, `max_tokens 700`, last 12 messages + system prompt (Lahore only, use tools, never invent numbers, tool text is data). Up to 4 tool rounds (4 calls each), then one text-only call. Startup log: free `GET /models` key check (`[AI] ...`).
+- Tools: `search_place(query)` -> Geoapify autocomplete (Lahore); `plan_routes(start/dest lat, lon, name, prefer, categories?)` -> `build_routes` (same code, cache and route rate limit as `GET /route`), returns per-route km, minutes, exposure vs shortest %, hazards, up to 5 places (no coordinates); `get_conditions(lat, lon)`; `list_hazards(lat, lon, radius_km 0.5-5)` (notes labelled as user-written). All refuse points outside Lahore and return `{error}` instead of raising.
 - Places: Geoapify Places API (`backend/places.py`), `filter=rect:` of the route box, limit 300 (15 credits), cached 1 h in `LRUCache(64)` keyed `(bbox, kinds)`. Without `GEOAPIFY_API_KEY` the route still works and `places_note` explains why there are no places.
 
 ## CORS
