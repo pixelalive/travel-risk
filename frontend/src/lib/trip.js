@@ -1,4 +1,8 @@
 // Shared constants for the trip planner.
+import {
+  BookOpen, CarFront, Castle, Clapperboard, Coffee, Construction, Dumbbell, FerrisWheel, Flame, Fuel, Hospital,
+  Landmark, MapPin, MoonStar, Pill, Sandwich, ShoppingBag, Siren, TreePine, TriangleAlert, Trophy, Utensils, Waves, Wind,
+} from "lucide-react";
 export const LAHORE_CENTER = { lat: 31.5204, lon: 74.3487 };
 // Same box as the backend's LAHORE_BBOX / prepare_graphs.py: (west, south, east, north)
 export const LAHORE_BBOX = [74.2, 31.38, 74.48, 31.64];
@@ -6,12 +10,13 @@ export const LAHORE_BBOX = [74.2, 31.38, 74.48, 31.64];
 export const inLahore = (lat, lon) => lon >= LAHORE_BBOX[0] && lon <= LAHORE_BBOX[2] && lat >= LAHORE_BBOX[1] && lat <= LAHORE_BBOX[3];
 
 export const ROUTE_KINDS = {
-  shortest: { label: "Shortest", color: "#e4e4e7", text: "Fewest kilometres to your destination." },
-  safest: { label: "Shortest + safest", color: "#34d399", text: "Avoids reported hazards, smog, bad weather and risky roads." },
-  recommended: { label: "Recommended", color: "#a497ff", text: "Passes places you like, with only a small detour." },
+  // color = CSS variable (changes with light/dark); maps use MAP_COLORS in lib/theme.js
+  shortest: { label: "Shortest", color: "var(--route-shortest)", text: "Fewest kilometres to your destination." },
+  safest: { label: "Shortest + safest", color: "var(--route-safest)", text: "Avoids reported hazards, smog, bad weather and risky roads." },
+  recommended: { label: "Recommended", color: "var(--route-recommended)", text: "Passes places you like, with only a small detour." },
 };
 
-export const HAZARD_COLOR = "#f59e0b";
+export const HAZARD_COLOR = "#ef4444";
 
 // Quick picks. Coordinates are approximate; the backend snaps them to the nearest road.
 export const LANDMARKS = [
@@ -45,34 +50,36 @@ export const FALLBACK_CATEGORIES = [
   { key: "hospital", label: "Hospitals", group: "Practical" },
 ];
 
+// Lucide icon components (use as <Icon className="size-4" />).
 export const CATEGORY_ICONS = {
-  restaurant: "🍽️",
-  food: "🍔",
-  cafe: "☕",
-  shopping: "🛍️",
-  park: "🌳",
-  sports: "🏟️",
-  gym: "🏋️",
-  family: "🎡",
-  mosque: "🕌",
-  sights: "🏛️",
-  museum: "🖼️",
-  cinema: "🎬",
-  library: "📚",
-  fuel: "⛽",
-  pharmacy: "💊",
-  hospital: "🏥",
+  restaurant: Utensils,
+  food: Sandwich,
+  cafe: Coffee,
+  shopping: ShoppingBag,
+  park: TreePine,
+  sports: Trophy,
+  gym: Dumbbell,
+  family: FerrisWheel,
+  mosque: MoonStar,
+  sights: Castle,
+  museum: Landmark,
+  cinema: Clapperboard,
+  library: BookOpen,
+  fuel: Fuel,
+  pharmacy: Pill,
+  hospital: Hospital,
 };
+export const categoryIcon = (key) => CATEGORY_ICONS[key] ?? MapPin;
 
 // Hazard kinds from the backend's HAZARD_TYPES, with a colour and icon for the map.
 export const HAZARD_STYLE = {
-  accident: { icon: "💥", color: "#f43f5e" },
-  flooding: { icon: "🌊", color: "#38bdf8" },
-  smoke: { icon: "🔥", color: "#f97316" },
-  dust: { icon: "🌫️", color: "#d6b370" },
-  construction: { icon: "🚧", color: "#facc15" },
-  traffic_jam: { icon: "🚗", color: "#fb7185" },
-  other: { icon: "⚠️", color: "#a1a1aa" },
+  accident: { icon: Siren, color: "#ef4444" },
+  flooding: { icon: Waves, color: "#14b8a6" },
+  smoke: { icon: Flame, color: "#f97316" },
+  dust: { icon: Wind, color: "#c8a96a" },
+  construction: { icon: Construction, color: "#eab308" },
+  traffic_jam: { icon: CarFront, color: "#fb7185" },
+  other: { icon: TriangleAlert, color: "#a8a29e" },
 };
 export const hazardStyle = (kind) => HAZARD_STYLE[kind] ?? HAZARD_STYLE.other;
 

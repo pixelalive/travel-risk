@@ -1,10 +1,20 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07070a" />
+    <meta name="theme-color" content="#0a0a09" />
+    <script>
+      // Pick light/dark before the first paint (saved choice, else the device setting) so the page never flashes.
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem("tp-theme"); } catch (e) {}
+        if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.theme = t;
+        document.querySelector('meta[name="theme-color"]').content = t === "light" ? "#f3f1ec" : "#0a0a09";
+      })();
+    </script>
     <meta name="description" content="TripPlanner: plan the shortest, safest or most enjoyable route around Lahore." />
     <title>TripPlanner</title>
   </head>

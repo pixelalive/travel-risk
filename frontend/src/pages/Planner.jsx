@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import PlannerMap from "../components/PlannerMap.jsx";
 import TripAssistant from "../components/TripAssistant.jsx";
-import { Alert } from "../components/ui.jsx";
+import { ArrowUpDown, LocateFixed, X } from "lucide-react";
+import { Alert, CategoryIcon } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
-import { CATEGORY_ICONS, FALLBACK_CATEGORIES, LAHORE_CENTER, LANDMARKS, ROUTE_KINDS, aqiTone, inLahore, km, mins } from "../lib/trip.js";
+import { FALLBACK_CATEGORIES, LAHORE_CENTER, LANDMARKS, ROUTE_KINDS, aqiTone, inLahore, km, mins } from "../lib/trip.js";
 
 const fmtPoint = (lat, lon) => `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
 
@@ -62,7 +63,7 @@ function PlaceInput({ letter, color, label, value, active, onActivate, onChoose,
         />
         {value && (
           <button type="button" onClick={onClear} className="text-xs text-zinc-500 hover:text-white" aria-label={`Clear ${label}`}>
-            ✕
+            <X className="size-3.5" />
           </button>
         )}
       </div>
@@ -103,7 +104,7 @@ function RouteCard({ kind, route, shortest, selected, onSelect }) {
       onClick={onSelect}
       aria-pressed={selected}
       className={`group relative w-full overflow-hidden rounded-2xl border p-4 text-left transition duration-300 ${
-        selected ? "border-white/20 bg-white/[0.07] shadow-[0_10px_40px_-12px_rgba(124,108,255,0.6)]" : "border-line bg-white/[0.02] hover:-translate-y-0.5 hover:bg-white/[0.05]"
+        selected ? "border-white/20 bg-white/[0.07] shadow-[0_10px_40px_-12px_rgb(var(--glow)/0.6)]" : "border-line bg-white/[0.02] hover:-translate-y-0.5 hover:bg-white/[0.05]"
       }`}
     >
       <span className="absolute inset-y-0 left-0 w-1" style={{ background: meta.color, opacity: selected ? 1 : 0.4 }} />
@@ -126,6 +127,54 @@ function RouteCard({ kind, route, shortest, selected, onSelect }) {
         {route.places?.length > 0 && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-accent-soft">{route.places.length} places on the way</span>}
       </div>
     </button>
+  );
+}
+
+// "Fan hover": one stack of cards per place type along the route. Hover, focus or tap a stack
+// and it fans open (the others fade back); click a card to fly the map to that place.
+const FAN_MAX = 4;
+function PlacesFan({ places, labelOf, onFocus }) {
+  const [openKind, setOpenKind] = useState(null);
+  const groups = useMemo(() => {
+    const by = new Map();
+    for (const p of places) by.set(p.kind, [...(by.get(p.kind) ?? []), p]);
+    return [...by.entries()].sort((a, b) => b[1].length - a[1].length);
+  }, [places]);
+  return (
+    <div className="fan-row">
+      {groups.map(([kind, list]) => {
+        const shown = list.slice(0, FAN_MAX);
+        const mid = (shown.length - 1) / 2;
+        return (
+          <div key={kind} className={`fan-stack ${openKind === kind ? "is-open" : ""}`} onClick={() => setOpenKind((k) => (k === kind ? null : kind))}>
+            <div className="fan-deck">
+              {shown.map((p, j) => (
+                <button
+                  key={p.id || `${p.lat},${p.lon}`}
+                  type="button"
+                  className="fan-card"
+                  style={{ "--d": j, "--o": j - mid, zIndex: FAN_MAX - j }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenKind(kind);
+                    onFocus(p);
+                  }}
+                  title={p.address ? `${p.name}, ${p.address}` : p.name}
+                >
+                  <span className="grid size-6 place-items-center rounded-lg bg-accent/15 text-accent-soft">
+                    <CategoryIcon kind={kind} className="size-3.5" />
+                  </span>
+                  <span className="line-clamp-2 text-[11px] font-medium leading-tight text-white">{p.name}</span>
+                  <span className="mt-auto truncate text-[9px] text-zinc-500">{p.address}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2.5 text-xl font-semibold leading-none text-white">{list.length}</p>
+            <p className="mt-1 truncate text-[11px] text-zinc-400">{labelOf(kind)}</p>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -335,7 +384,7 @@ export default function Planner() {
         </div>
 
         <section className="space-y-2">
-          <PlaceInput letter="A" color="#7c6cff" label="Start" value={start} active={active === "start"} onActivate={() => setActive("start")} onChoose={(p) => setPoint("start", p)} onClear={() => setPoint("start", null)} />
+          <PlaceInput letter="A" color="var(--color-accent)" label="Start" value={start} active={active === "start"} onActivate={() => setActive("start")} onChoose={(p) => setPoint("start", p)} onClear={() => setPoint("start", null)} />
           <div className="flex justify-center">
             <button
               type="button"
@@ -348,13 +397,13 @@ export default function Planner() {
               className="rounded-full border border-line px-3 py-0.5 text-xs text-zinc-400 hover:text-white disabled:opacity-40"
               aria-label="Swap start and destination"
             >
-              ⇅ swap
+              <ArrowUpDown className="-mt-0.5 mr-1 inline size-3" aria-hidden="true" />swap
             </button>
           </div>
           <PlaceInput letter="B" color="#ffffff" label="Destination" value={dest} active={active === "dest"} onActivate={() => setActive("dest")} onChoose={(p) => setPoint("dest", p)} onClear={() => setPoint("dest", null)} />
           <div className="flex flex-wrap gap-1.5 pt-1">
             <button type="button" onClick={myLocation} className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent-soft hover:bg-accent/20">
-              ◎ My location
+              <LocateFixed className="-mt-0.5 mr-1 inline size-3.5" aria-hidden="true" />My location
             </button>
             {LANDMARKS.map((l) => (
               <button
@@ -390,9 +439,10 @@ export default function Planner() {
                     setChosen((cur) => (on ? cur.filter((k) => k !== c.key) : [...cur, c.key]));
                     setPrefsMsg("");
                   }}
-                  className={`rounded-full px-3 py-1 text-xs transition ${on ? "bg-accent text-white shadow-[0_0_16px_rgba(124,108,255,0.5)]" : "border border-line bg-white/[0.03] text-zinc-400 hover:text-white"}`}
+                  className={`rounded-full px-3 py-1 text-xs transition ${on ? "bg-accent text-on-accent shadow-[0_0_16px_rgb(var(--glow)/0.5)]" : "border border-line bg-white/[0.03] text-zinc-400 hover:text-white"}`}
                 >
-                  {CATEGORY_ICONS[c.key] ?? "📍"} {c.label}
+                  <CategoryIcon kind={c.key} className="-mt-0.5 mr-1 inline size-3.5" />
+                  {c.label}
                 </button>
               );
             })}
@@ -404,9 +454,9 @@ export default function Planner() {
           type="button"
           onClick={() => findRoutes()}
           disabled={!start || !dest || loading}
-          className="relative inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-white shadow-[0_10px_40px_-10px_rgba(124,108,255,0.9)] transition hover:bg-[#8b7dff] disabled:cursor-not-allowed disabled:opacity-50"
+          className="relative inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent shadow-[0_10px_40px_-10px_rgb(var(--glow)/0.9)] transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {loading && <span className="size-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />}
+          {loading && <span className="size-4 animate-spin rounded-full border-2 border-current/30 border-t-current" />}
           {loading ? `Finding routes… ${seconds}s` : !start ? "Set a start point" : !dest ? "Set a destination" : "Find routes"}
         </button>
         {loading && seconds > 8 && <p className="-mt-3 text-xs text-zinc-500">The first search after the server starts loads the Lahore road map, which can take a little while.</p>}
@@ -425,21 +475,8 @@ export default function Planner() {
         {result && shownPlaces.length > 0 && (
           <section>
             <h2 className="text-sm font-semibold text-white">On the way ({ROUTE_KINDS[selected].label.toLowerCase()})</h2>
-            <ul className="mt-2 space-y-1.5">
-              {shownPlaces.map((p) => (
-                <li key={p.id || `${p.lat},${p.lon}`}>
-                  <button type="button" onClick={() => setFocus({ lat: p.lat, lon: p.lon, t: Date.now() })} className="flex w-full items-start gap-3 rounded-xl border border-line bg-white/[0.02] p-2.5 text-left hover:bg-white/[0.06]">
-                    <span className="mt-0.5 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-soft">
-                      {categories.find((c) => c.key === p.kind)?.label ?? p.kind}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm text-white">{p.name}</span>
-                      <span className="block truncate text-xs text-zinc-500">{p.address}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <p className="mt-0.5 text-[11px] text-zinc-500">Hover a stack to fan it open · click a card to see it on the map</p>
+            <PlacesFan places={shownPlaces} labelOf={(k) => categories.find((c) => c.key === k)?.label ?? k} onFocus={(p) => setFocus({ lat: p.lat, lon: p.lon, t: Date.now() })} />
             <p className="mt-1.5 text-[11px] text-zinc-500">
               Places: Powered by <a className="underline" href="https://www.geoapify.com/" target="_blank" rel="noreferrer">Geoapify</a> · © OpenStreetMap contributors
             </p>
@@ -493,7 +530,7 @@ export default function Planner() {
               {[
                 ["Our A* (shortest)", `${result.dsa.own_astar_ms} ms, ${result.dsa.nodes_explored} nodes`],
                 ["networkx A*", `${result.dsa.nx_astar_ms} ms`],
-                ["Same distance?", result.dsa.distances_match ? "Yes ✓" : "No"],
+                ["Same distance?", result.dsa.distances_match ? "Yes" : "No"],
                 ["Safest A*", `${result.dsa.safest_ms} ms, ${result.dsa.safest_nodes_explored} nodes`],
                 ["Recommended A*", `${result.dsa.recommended_ms} ms, ${result.dsa.recommended_astar_runs} run(s)`],
                 ["Road graph", `${result.dsa.graph_nodes.toLocaleString()} nodes (${result.dsa.graph_source})`],

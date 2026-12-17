@@ -2,6 +2,7 @@
 // report a new hazard by clicking the map, and remove your own reports when the road is clear.
 // Reports change the "Shortest + safest" route and expire by themselves.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LocateFixed, Route, X } from "lucide-react";
 import HazardMap from "../components/HazardMap.jsx";
 import { Alert, Button } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
@@ -148,7 +149,7 @@ export default function Hazards() {
 
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* Map */}
-        <div className="relative h-[420px] overflow-hidden rounded-3xl border border-line bg-ink-900 shadow-[0_30px_80px_-40px_rgba(124,108,255,0.6)] sm:h-[520px] lg:h-[640px]">
+        <div className="relative h-[420px] overflow-hidden rounded-3xl border border-line bg-ink-900 shadow-[0_30px_80px_-40px_rgb(var(--glow)/0.6)] sm:h-[520px] lg:h-[640px]">
           <HazardMap hazards={hazards} mineIds={mineIds} selectedId={selectedId} onSelect={select} pick={pick} onPick={onPick} focus={focus} />
           <div className="pointer-events-none absolute left-3 top-3 mr-16 rounded-2xl border border-line bg-ink-950/80 px-3 py-2 text-xs text-zinc-300 backdrop-blur">
             {pick ? "Drag the pin to adjust, then send the report." : "Click the map to report a hazard there."}
@@ -175,7 +176,7 @@ export default function Hazards() {
                     style={on ? { borderColor: s.color, boxShadow: `0 10px 30px -14px ${s.color}` } : undefined}
                     className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition hover:-translate-y-0.5 ${on ? "bg-white/[0.07] text-white" : "border-line bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05]"}`}
                   >
-                    <span className="text-base leading-none">{s.icon}</span>
+                    <s.icon className="size-4 shrink-0" style={{ color: s.color }} aria-hidden="true" />
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{t.label}</span>
                       <span className="block text-[10px] text-zinc-500">lasts {t.hours} h</span>
@@ -193,12 +194,12 @@ export default function Hazards() {
               <span className="flex-1 text-zinc-300">{pick ? `${pick.lat.toFixed(5)}, ${pick.lon.toFixed(5)}` : "Click the map to place the pin"}</span>
               {pick && (
                 <button type="button" onClick={() => setPick(null)} className="text-zinc-500 hover:text-white" aria-label="Clear location">
-                  ✕
+                  <X className="size-3.5" />
                 </button>
               )}
             </div>
             <button type="button" onClick={useMyLocation} className="mt-2 text-xs text-accent-soft hover:text-white">
-              ◎ Use my location
+              <LocateFixed className="-mt-0.5 mr-1 inline size-3.5" aria-hidden="true" />Use my location
             </button>
           </div>
 
@@ -236,7 +237,7 @@ export default function Hazards() {
             {Object.keys(HAZARD_STYLE)
               .filter((k) => counts[k])
               .map((k) => (
-                <Chip key={k} on={filter === k} onClick={() => setFilter(k)} label={`${HAZARD_STYLE[k].icon} ${typeOf(k)?.label ?? k}`} count={counts[k]} />
+                <Chip key={k} on={filter === k} onClick={() => setFilter(k)} icon={HAZARD_STYLE[k].icon} label={typeOf(k)?.label ?? k} count={counts[k]} />
               ))}
           </div>
 
@@ -248,7 +249,7 @@ export default function Hazards() {
             </ul>
           ) : shown.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-line px-6 py-10 text-center">
-              <p className="text-2xl">🛣️</p>
+              <Route className="mx-auto size-8 text-accent-soft" aria-hidden="true" />
               <p className="mt-2 font-medium text-white">{filter === "all" ? "All clear in Lahore" : "Nothing here"}</p>
               <p className="mt-1 text-sm text-zinc-500">{filter === "all" ? "No active hazard reports right now. Seen something? Click the map to report it." : "No active reports match this filter."}</p>
             </div>
@@ -275,7 +276,7 @@ export default function Hazards() {
                       className="relative flex w-full items-start gap-3 text-left"
                     >
                       <span className="grid size-10 shrink-0 place-items-center rounded-xl text-lg" style={{ background: `${s.color}22`, boxShadow: `inset 0 0 0 1px ${s.color}66` }}>
-                        {s.icon}
+                        <s.icon className="size-5" style={{ color: s.color }} aria-hidden="true" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
@@ -328,7 +329,7 @@ function Stat({ value, label }) {
   );
 }
 
-function Chip({ on, onClick, label, count }) {
+function Chip({ on, onClick, label, count, icon: ChipIcon }) {
   return (
     <button
       type="button"
@@ -337,6 +338,7 @@ function Chip({ on, onClick, label, count }) {
       onClick={onClick}
       className={`shrink-0 rounded-full px-3 py-1 text-xs transition ${on ? "bg-white text-ink-900" : "text-zinc-400 hover:text-white"}`}
     >
+      {ChipIcon && <ChipIcon className="-mt-0.5 mr-1 inline size-3.5" aria-hidden="true" />}
       {label} <span className={on ? "text-zinc-500" : "text-zinc-600"}>{count}</span>
     </button>
   );

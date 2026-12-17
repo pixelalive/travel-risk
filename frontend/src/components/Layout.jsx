@@ -2,7 +2,9 @@
 // The footer follows the user's footer reference (link columns + giant faded wordmark).
 import { useEffect, useId, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Moon, Sun } from "lucide-react";
 import { useAuth } from "../lib/auth.jsx";
+import { setTheme, useTheme } from "../lib/theme.js";
 
 // TripPlanner logo mark: a route curving from a start dot (A) to a destination pin (B),
 // with a faint orbit ring for the globe. Same drawing as public/favicon.svg.
@@ -12,8 +14,8 @@ export function LogoMark({ className = "size-8" }) {
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#b3a8ff" />
-          <stop offset="1" stopColor="#5b4bf0" />
+          <stop offset="0" stopColor="#6ee7b7" />
+          <stop offset="1" stopColor="#047857" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill={`url(#${id})`} />
@@ -21,15 +23,33 @@ export function LogoMark({ className = "size-8" }) {
       <path d="M8.5 23.5C8.5 16.5 22 19.5 22.5 12" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
       <circle cx="8.5" cy="23.5" r="2.6" fill="#fff" />
       <path d="M22.5 5.2a4.3 4.3 0 0 1 4.3 4.3c0 3.1-4.3 7.2-4.3 7.2s-4.3-4.1-4.3-7.2a4.3 4.3 0 0 1 4.3-4.3Z" fill="#fff" />
-      <circle cx="22.5" cy="9.5" r="1.6" fill="#6d5cff" />
+      <circle cx="22.5" cy="9.5" r="1.6" fill="#059669" />
     </svg>
+  );
+}
+
+// Sun / moon switch for light and dark mode (remembered in this browser).
+export function ThemeToggle() {
+  const theme = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
+  return (
+    <button
+      type="button"
+      onClick={() => setTheme(next)}
+      className="group relative grid size-9 place-items-center overflow-hidden rounded-full border border-line text-zinc-400 transition hover:border-accent/50 hover:text-white"
+      aria-label={`Switch to ${next} mode`}
+      title={`Switch to ${next} mode`}
+    >
+      <Sun className={`absolute size-[18px] transition duration-500 ${theme === "light" ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-50 opacity-0"}`} aria-hidden="true" />
+      <Moon className={`absolute size-[17px] transition duration-500 ${theme === "dark" ? "rotate-0 scale-100 opacity-100" : "rotate-90 scale-50 opacity-0"}`} aria-hidden="true" />
+    </button>
   );
 }
 
 export function Logo({ to = "/" }) {
   return (
     <Link to={to} className="group flex items-center gap-2.5 font-semibold tracking-tight text-white" aria-label="TripPlanner home">
-      <LogoMark className="size-8 drop-shadow-[0_0_14px_rgba(124,108,255,0.55)] transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105" />
+      <LogoMark className="size-8 drop-shadow-[0_0_14px_rgb(var(--glow)/0.55)] transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105" />
       <span className="text-[17px]">
         Trip<span className="text-accent-soft">Planner</span>
       </span>
@@ -85,6 +105,7 @@ function Header({ onMenu, menuOpen }) {
         <span className="size-1.5 rounded-full bg-emerald-400" /> Lahore, Pakistan
       </span>
       <div className="ml-auto flex items-center gap-3">
+        <ThemeToggle />
         <span className="hidden text-sm text-zinc-400 sm:block">{user?.name}</span>
         <span className="grid size-8 place-items-center rounded-full bg-accent/20 text-sm font-semibold text-accent-soft ring-1 ring-accent/40">
           {user?.name?.[0]?.toUpperCase() ?? "?"}
@@ -232,10 +253,11 @@ export function PublicShell({ children }) {
       <header className="sticky top-0 z-40 flex h-16 items-center border-b border-line bg-ink-950/80 px-4 backdrop-blur-xl md:px-6">
         <Logo />
         <nav className="ml-auto flex items-center gap-2 text-sm">
-          <Link to="/login" className="rounded-lg px-3 py-2 text-zinc-300 hover:bg-white/5 hover:text-white">
+          <ThemeToggle />
+          <Link to="/login" className="rounded-full px-3.5 py-2 text-zinc-300 hover:bg-white/5 hover:text-white">
             Log in
           </Link>
-          <Link to="/signup" className="rounded-lg bg-white px-3 py-2 font-medium text-ink-950 hover:bg-zinc-200">
+          <Link to="/signup" className="rounded-full bg-white px-4 py-2 font-medium text-ink-950 hover:bg-zinc-200">
             Sign up
           </Link>
         </nav>

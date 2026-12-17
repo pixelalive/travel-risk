@@ -367,32 +367,32 @@ def build_otp_email(to: str, code: str, purpose: str = "verify", name: str = "")
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>{html.escape(subject)}</title></head>
-<body style="margin:0;padding:0;background:#f4f3fb;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1b29;">
+<body style="margin:0;padding:0;background:#f3f1ec;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1917;">
 <div style="display:none;max-height:0;overflow:hidden;">Your code is {code}. It expires in {minutes} minutes.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f3fb;padding:32px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f1ec;padding:32px 12px;">
 <tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e6e3f5;">
-  <tr><td style="background:#0c0c11;padding:22px 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e7e5e4;">
+  <tr><td style="background:#0a0a09;padding:22px 28px;">
     <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-      <td style="width:30px;height:30px;border-radius:9px;background:#7c6cff;text-align:center;vertical-align:middle;color:#ffffff;font-weight:700;font-size:15px;">T</td>
-      <td style="padding-left:10px;color:#ffffff;font-size:17px;font-weight:600;letter-spacing:-0.2px;">Trip<span style="color:#a497ff;">Planner</span></td>
+      <td style="width:30px;height:30px;border-radius:9px;background:#059669;text-align:center;vertical-align:middle;color:#ffffff;font-weight:700;font-size:15px;">T</td>
+      <td style="padding-left:10px;color:#ffffff;font-size:17px;font-weight:600;letter-spacing:-0.2px;">Trip<span style="color:#34d399;">Planner</span></td>
     </tr></table>
   </td></tr>
   <tr><td style="padding:32px 28px 8px;">
-    <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#111018;">{html.escape(heading)}</h1>
+    <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#0c0a09;">{html.escape(heading)}</h1>
     <p style="margin:0 0 6px;font-size:15px;line-height:1.6;">{html.escape(hello)}</p>
-    <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#3d3b52;">{html.escape(intro)}</p>
+    <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#44403c;">{html.escape(intro)}</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"
-      style="background:#f3f1ff;border:1px solid #dcd6ff;border-radius:12px;padding:22px 12px;">
-      <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#6d5cff;font-weight:600;margin-bottom:8px;">Your {html.escape(what)}</div>
-      <div style="font-family:SFMono-Regular,Consolas,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:6px;color:#111018;">{spaced}</div>
-      <div style="font-size:13px;color:#6b6880;margin-top:10px;">Expires in {minutes} minutes &middot; single use</div>
+      style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:22px 12px;">
+      <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#047857;font-weight:600;margin-bottom:8px;">Your {html.escape(what)}</div>
+      <div style="font-family:SFMono-Regular,Consolas,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:6px;color:#0c0a09;">{spaced}</div>
+      <div style="font-size:13px;color:#78716c;margin-top:10px;">Expires in {minutes} minutes &middot; single use</div>
     </td></tr></table>
-    <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6880;">
-      <strong style="color:#3d3b52;">Keep this code private.</strong> TripPlanner staff will never ask you for it.</p>
-    <p style="margin:12px 0 28px;font-size:13px;line-height:1.6;color:#6b6880;">{html.escape(not_you)}</p>
+    <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#78716c;">
+      <strong style="color:#44403c;">Keep this code private.</strong> TripPlanner staff will never ask you for it.</p>
+    <p style="margin:12px 0 28px;font-size:13px;line-height:1.6;color:#78716c;">{html.escape(not_you)}</p>
   </td></tr>
-  <tr><td style="border-top:1px solid #eeecf6;padding:18px 28px;font-size:12px;line-height:1.6;color:#8d8aa3;">
+  <tr><td style="border-top:1px solid #f5f5f4;padding:18px 28px;font-size:12px;line-height:1.6;color:#a8a29e;">
     TripPlanner &middot; Safer, smarter trips around Lahore, Pakistan<br>
     You received this email because this address was entered on TripPlanner.
   </td></tr>

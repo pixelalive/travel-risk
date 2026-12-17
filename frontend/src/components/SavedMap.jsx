@@ -2,7 +2,8 @@
 // glowing arc between them (a straight "as the crow flies" link, not the road route).
 // Hovering a card highlights its trip; clicking a trip on the map selects its card.
 import { useEffect, useRef, useState } from "react";
-import maplibregl, { STYLE_URL } from "../lib/maplibre.js";
+import maplibregl from "../lib/maplibre.js";
+import { MAP_COLORS, useTheme } from "../lib/theme.js";
 import { LAHORE_CENTER, ROUTE_KINDS } from "../lib/trip.js";
 
 const kindOf = (s) => (s === "healthiest" ? "safest" : ROUTE_KINDS[s] ? s : "shortest");
@@ -23,7 +24,8 @@ function arc(a, b, steps = 32) {
   return pts;
 }
 
-export default function SavedMap({ routes, highlight, onSelect }) {
+function SavedMapInner({ theme, routes, highlight, onSelect }) {
+  const C = MAP_COLORS[theme];
   const hostRef = useRef(null);
   const mapRef = useRef(null);
   const selectRef = useRef(onSelect);
@@ -35,7 +37,7 @@ export default function SavedMap({ routes, highlight, onSelect }) {
   useEffect(() => {
     const map = new maplibregl.Map({
       container: hostRef.current,
-      style: STYLE_URL,
+      style: C.style,
       center: [LAHORE_CENTER.lon, LAHORE_CENTER.lat],
       zoom: 10.5,
       pitch: 45,
@@ -48,7 +50,7 @@ export default function SavedMap({ routes, highlight, onSelect }) {
     map.on("load", () => {
       map.addSource("trips", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addSource("ends", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      const color = ["match", ["get", "kind"], ...Object.entries(ROUTE_KINDS).flatMap(([k, v]) => [k, v.color]), "#ffffff"];
+      const color = ["match", ["get", "kind"], ...Object.keys(ROUTE_KINDS).flatMap((k) => [k, C.route[k]]), "#ffffff"];
       map.addLayer({
         id: "trip-glow",
         type: "line",
@@ -70,9 +72,9 @@ export default function SavedMap({ routes, highlight, onSelect }) {
         source: "ends",
         paint: {
           "circle-radius": ["case", ["get", "on"], 7, 4.5],
-          "circle-color": ["case", ["==", ["get", "end"], "A"], "#7c6cff", "#ffffff"],
+          "circle-color": ["case", ["==", ["get", "end"], "A"], C.accent, C.pinB[0]],
           "circle-stroke-width": 2,
-          "circle-stroke-color": "rgba(12,12,17,0.9)",
+          "circle-stroke-color": C.endStroke,
         },
       });
       map.on("mouseenter", "trip-hit", () => (map.getCanvas().style.cursor = "pointer"));
@@ -87,7 +89,7 @@ export default function SavedMap({ routes, highlight, onSelect }) {
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [C]);
 
   // draw trips (and highlight one)
   useEffect(() => {
@@ -118,4 +120,10 @@ export default function SavedMap({ routes, highlight, onSelect }) {
 
   // Inline style on purpose: maplibre-gl.css would otherwise override Tailwind's "absolute".
   return <div ref={hostRef} style={{ position: "absolute", inset: 0 }} aria-label="Map of your saved trips" />;
+}
+
+// Redraw from scratch when light/dark changes (MapLibre styles can't be swapped with our layers kept).
+export default function SavedMap(props) {
+  const theme = useTheme();
+  return <SavedMapInner key={theme} theme={theme} {...props} />;
 }

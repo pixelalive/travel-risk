@@ -1,34 +1,108 @@
 @import "tailwindcss";
 
-/* TripPlanner design tokens: near-black surfaces, white text, violet accent glow. */
+/* TripPlanner design tokens. Dark (default): warm near-black, emerald accent.
+   Light ([data-theme="light"] on <html>): warm off-white, same emerald.
+   Pages use these names (ink-*, white, zinc-*, line, accent...); light mode re-points the
+   variables, so one set of classes works in both themes. No blue or purple anywhere. */
 @theme {
-  --color-ink-950: #07070a;
-  --color-ink-900: #0c0c11;
-  --color-ink-850: #111118;
-  --color-ink-800: #17171f;
+  --color-ink-950: #0a0a09;
+  --color-ink-900: #111110;
+  --color-ink-850: #171716;
+  --color-ink-800: #1e1e1c;
   --color-line: rgb(255 255 255 / 0.08);
-  --color-accent: #7c6cff;
-  --color-accent-soft: #a497ff;
+  --color-accent: #34d399;
+  --color-accent-soft: #6ee7b7;
+  --color-accent-hover: #6ee7b7;
+  --color-on-accent: #03140d;
+
+  /* neutral greys (Tailwind's zinc is slightly blue; these are not) */
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f5f5f4;
+  --color-zinc-200: #e7e5e4;
+  --color-zinc-300: #d6d3d1;
+  --color-zinc-400: #a8a29e;
+  --color-zinc-500: #78716c;
+  --color-zinc-600: #57534e;
+  --color-zinc-700: #44403c;
+  --color-zinc-800: #292524;
+  --color-zinc-900: #1c1917;
+  --color-zinc-950: #0c0a09;
+
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-html {
+:root {
   color-scheme: dark;
+  /* route colours for DOM elements (maps use MAP_COLORS in lib/theme.js) */
+  --route-shortest: #d6d3d1;
+  --route-safest: #34d399;
+  --route-recommended: #fbbf24;
+  --glow: 52 211 153;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-ink-950: #f3f1ec;
+  --color-ink-900: #faf9f6;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #e9e6df;
+  --color-line: rgb(41 37 36 / 0.12);
+  --color-accent: #059669;
+  --color-accent-soft: #047857;
+  --color-accent-hover: #047857;
+  --color-on-accent: #ffffff;
+
+  /* "white" = the main text colour, so it flips to near-black; greys flip too */
+  --color-white: #1c1917;
+  --color-black: #57534e;
+  --color-zinc-50: #0c0a09;
+  --color-zinc-100: #1c1917;
+  --color-zinc-200: #292524;
+  --color-zinc-300: #44403c;
+  --color-zinc-400: #57534e;
+  --color-zinc-500: #78716c;
+  --color-zinc-600: #a8a29e;
+  --color-zinc-700: #d6d3d1;
+  --color-zinc-800: #e7e5e4;
+  --color-zinc-900: #f5f5f4;
+  --color-zinc-950: #fafaf9;
+
+  /* pale tints used as text in dark mode become deep shades on the light background */
+  --color-emerald-100: #064e3b;
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+  --color-amber-50: #451a03;
+  --color-amber-100: #78350f;
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-red-100: #7f1d1d;
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-red-400: #dc2626;
+  --color-yellow-300: #a16207;
+  --color-orange-300: #c2410c;
+
+  --route-shortest: #57534e;
+  --route-safest: #059669;
+  --route-recommended: #d97706;
+  --glow: 5 150 105;
 }
 
 body {
   @apply bg-ink-950 text-zinc-100 antialiased;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 /* faint dotted grid used behind hero sections */
 .bg-dots {
-  background-image: radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px);
+  background-image: radial-gradient(color-mix(in oklab, var(--color-white) 7%, transparent) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 
-/* MapLibre popups and controls in the dark theme */
+/* MapLibre popups and controls */
 .tr-popup .maplibregl-popup-content {
-  @apply rounded-xl border border-line bg-ink-850 px-3 py-2 text-sm shadow-2xl;
+  @apply rounded-xl border border-line bg-ink-850 px-3 py-2 text-sm text-zinc-100 shadow-2xl;
 }
 .tr-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--color-ink-850); }
 .tr-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--color-ink-850); }
@@ -38,21 +112,104 @@ body {
   @apply overflow-hidden rounded-xl! border border-line bg-ink-900/90! backdrop-blur;
 }
 .maplibregl-ctrl-group button + button { border-top-color: var(--color-line) !important; }
-.maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) opacity(0.8); }
 .maplibregl-ctrl-attrib { @apply bg-ink-950/80! text-zinc-400!; }
 .maplibregl-ctrl-attrib a { @apply text-zinc-300!; }
-.maplibregl-ctrl-attrib-button { filter: invert(1); }
+[data-theme="dark"] .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) opacity(0.8); }
+[data-theme="dark"] .maplibregl-ctrl-attrib-button { filter: invert(1); }
+
+/* Lucide icons drawn into map markers as plain SVG strings */
+.tp-svg { width: 1em; height: 1em; display: block; }
 
 /* Hazard map markers (plain DOM elements created by HazardMap.jsx) */
 .hz-marker { position: relative; display: grid; place-items: center; width: 34px; height: 34px; cursor: pointer; background: none; border: 0; padding: 0; }
 .hz-ring { position: absolute; inset: 4px; border-radius: 9999px; background: var(--hz); opacity: 0.45; animation: hz-pulse 2.2s ease-out infinite; }
-.hz-dot { position: relative; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9999px; font-size: 13px; line-height: 1;
-  background: #0c0c11; border: 2px solid var(--hz); box-shadow: 0 0 16px -2px var(--hz); transition: transform .2s ease; }
+.hz-dot { position: relative; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9999px; font-size: 13px; line-height: 1; color: var(--hz);
+  background: var(--color-ink-900); border: 2px solid var(--hz); box-shadow: 0 0 16px -2px var(--hz); transition: transform .2s ease; }
 .hz-marker:hover .hz-dot, .hz-marker.hz-on .hz-dot { transform: scale(1.3); }
-.hz-marker.hz-on .hz-dot { background: var(--hz); }
-.hz-mine .hz-dot { outline: 2px dashed rgba(255,255,255,.7); outline-offset: 2px; }
+.hz-marker.hz-on .hz-dot { background: var(--hz); color: #fff; }
+.hz-mine .hz-dot { outline: 2px dashed color-mix(in oklab, var(--color-white) 70%, transparent); outline-offset: 2px; }
 @keyframes hz-pulse { 0% { transform: scale(.6); opacity: .55; } 100% { transform: scale(2.2); opacity: 0; } }
 .hz-pick { display: flex; flex-direction: column; align-items: center; cursor: grab; }
-.hz-pick-label { margin-bottom: 4px; border-radius: 9999px; background: #fff; color: #0c0c11; padding: 2px 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.hz-pick-pin { width: 18px; height: 18px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #7c6cff; border: 3px solid #fff; box-shadow: 0 6px 18px rgba(124,108,255,.8); }
-@media (prefers-reduced-motion: reduce) { .hz-ring { animation: none; } }
+.hz-pick-label { margin-bottom: 4px; border-radius: 9999px; background: var(--color-white); color: var(--color-ink-950); padding: 2px 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.hz-pick-pin { width: 18px; height: 18px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--color-accent); border: 3px solid #fff; box-shadow: 0 6px 18px rgb(var(--glow) / .8); }
+
+/* ---------- Trip assistant orb ----------
+   A dark glass sphere with a slowly turning iridescent rim (emerald, lime, gold, white)
+   and a glowing nebula drifting inside. data-thinking="true" spins and pulses faster. */
+.orb { position: relative; display: inline-block; flex-shrink: 0; width: var(--s, 40px); height: var(--s, 40px); border-radius: 9999px; isolation: isolate; }
+.orb-rim, .orb-halo {
+  position: absolute; inset: 0; border-radius: inherit;
+  background: conic-gradient(from 0deg, #fef08a, #34d399, #ffffff, #10b981, #a3e635, #f59e0b, #6ee7b7, #fef08a);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--rim, 3px)), #000 calc(100% - var(--rim, 3px) + 0.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--rim, 3px)), #000 calc(100% - var(--rim, 3px) + 0.5px));
+  animation: orb-spin 7s linear infinite;
+}
+.orb-rim { filter: blur(calc(var(--s, 40px) * 0.012)); }
+.orb-halo { inset: calc(var(--s, 40px) * -0.06); filter: blur(calc(var(--s, 40px) * 0.08)); opacity: 0.75; z-index: -1; }
+.orb-glass {
+  position: absolute; inset: var(--rim, 3px); border-radius: inherit; overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, #0b1712 0%, #040806 75%);
+  box-shadow: inset 0 0 calc(var(--s, 40px) * 0.18) rgb(52 211 153 / 0.35), inset 0 calc(var(--s, 40px) * -0.06) calc(var(--s, 40px) * 0.12) rgb(254 240 138 / 0.18);
+}
+.orb-core, .orb-wisp { position: absolute; border-radius: 45% 55% 60% 40% / 50% 40% 60% 50%; }
+.orb-core {
+  inset: 22% 20% 24% 26%;
+  background: radial-gradient(circle at 55% 45%, #ffffff 0 9%, #d1fae5 18%, rgb(52 211 153 / 0.85) 36%, rgb(16 185 129 / 0.25) 58%, transparent 72%);
+  filter: blur(calc(var(--s, 40px) * 0.035));
+  animation: orb-drift 6s ease-in-out infinite alternate;
+}
+.orb-wisp {
+  inset: 12% 40% 40% 8%;
+  background: radial-gradient(circle at 60% 60%, rgb(163 230 53 / 0.55), rgb(250 204 21 / 0.15) 45%, transparent 70%);
+  filter: blur(calc(var(--s, 40px) * 0.06));
+  animation: orb-drift 8s ease-in-out infinite alternate-reverse;
+}
+.orb[data-thinking="true"] .orb-rim, .orb[data-thinking="true"] .orb-halo { animation-duration: 1.4s; }
+.orb[data-thinking="true"] .orb-core { animation: orb-drift 1.6s ease-in-out infinite alternate, orb-pulse 0.9s ease-in-out infinite alternate; }
+.orb[data-thinking="true"] .orb-wisp { animation-duration: 2s; }
+@keyframes orb-spin { to { transform: rotate(360deg); } }
+@keyframes orb-drift {
+  0% { transform: translate(0, 0) rotate(0deg) scale(1); border-radius: 45% 55% 60% 40% / 50% 40% 60% 50%; }
+  50% { transform: translate(6%, -8%) rotate(40deg) scale(1.08); border-radius: 60% 40% 45% 55% / 40% 60% 50% 50%; }
+  100% { transform: translate(-7%, 6%) rotate(-30deg) scale(0.94); border-radius: 50% 50% 40% 60% / 60% 45% 55% 40%; }
+}
+@keyframes orb-pulse { from { opacity: 0.75; } to { opacity: 1; filter: blur(calc(var(--s, 40px) * 0.02)) brightness(1.25); } }
+
+/* typing dots: a soft wave */
+.tp-dots { display: inline-flex; gap: 4px; align-items: center; }
+.tp-dots i { width: 6px; height: 6px; border-radius: 9999px; background: var(--color-accent); animation: tp-wave 1.2s ease-in-out infinite; }
+.tp-dots i:nth-child(2) { animation-delay: .15s; }
+.tp-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes tp-wave { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-5px); opacity: 1; } }
+
+/* ---------- Fan hover (places on the way) ----------
+   Each place type is a stack of cards. Hover, focus or tap a stack and its cards fan out;
+   the other stacks fade back. --o = card offset from the middle of the fan, --d = depth in the pile. */
+.fan-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px 12px; padding: 18px 4px 4px; }
+.fan-stack { position: relative; transition: opacity .35s ease, filter .35s ease, transform .35s ease; }
+.fan-deck { position: relative; display: block; width: 100%; aspect-ratio: 1 / 0.9; }
+.fan-card {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px; text-align: left;
+  border-radius: 12px; border: 1px solid var(--color-line); background: var(--color-ink-850);
+  box-shadow: 0 10px 24px -14px rgb(0 0 0 / .6);
+  transform-origin: 50% 110%;
+  transform: translateY(calc(var(--d) * -6px)) scale(calc(1 - var(--d) * 0.07));
+  transition: transform .45s cubic-bezier(.2, .8, .2, 1.15), box-shadow .3s ease, border-color .3s ease;
+}
+.fan-row:has(.fan-stack:hover, .fan-stack:focus-within, .fan-stack.is-open) .fan-stack:not(:hover, :focus-within, .is-open) { opacity: .32; filter: saturate(.4) blur(.5px); transform: scale(.96); }
+.fan-stack:hover, .fan-stack:focus-within, .fan-stack.is-open { z-index: 5; }
+/* edge columns fan inwards so cards stay inside the panel */
+.fan-stack:nth-child(3n + 1) { --shift: 30%; }
+.fan-stack:nth-child(3n) { --shift: -30%; }
+.fan-stack:hover .fan-card, .fan-stack:focus-within .fan-card, .fan-stack.is-open .fan-card {
+  z-index: calc(10 + var(--d)) !important; /* right-hand cards on top, so each card's left side (its text) shows */
+  transform: translate(calc(var(--o) * 34% + var(--shift, 0%)), calc(var(--o) * var(--o) * 4px - 14px)) rotate(calc(var(--o) * 7deg));
+  border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-line));
+  box-shadow: 0 18px 30px -16px rgb(0 0 0 / .55), 0 0 0 1px rgb(var(--glow) / .08);
+}
+.fan-stack .fan-card:hover, .fan-stack .fan-card:focus-visible { z-index: 30 !important; border-color: var(--color-accent) !important; outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-ring, .orb-rim, .orb-halo, .orb-core, .orb-wisp, .tp-dots i { animation: none !important; }
+  .fan-card, .fan-stack { transition: none; }
+}

@@ -7,5 +7,4 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 maplibregl.setWorkerUrl(workerUrl);
 
-export const STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
 export default maplibregl;

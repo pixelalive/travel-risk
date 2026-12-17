@@ -2,10 +2,11 @@
 // (change name, change password, log out everywhere, delete account).
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Alert, Button, Field } from "../components/ui.jsx";
+import { BadgeCheck, Bookmark, Heart, MapPin, Route, TriangleAlert } from "lucide-react";
+import { Alert, Button, CategoryIcon, Field } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
-import { CATEGORY_ICONS, FALLBACK_CATEGORIES, ROUTE_KINDS } from "../lib/trip.js";
+import { FALLBACK_CATEGORIES, ROUTE_KINDS } from "../lib/trip.js";
 
 const PASSWORD_MIN = 8;
 const labelOf = (key) => FALLBACK_CATEGORIES.find((c) => c.key === key)?.label ?? key;
@@ -40,16 +41,16 @@ export default function Profile() {
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:18px_18px] [mask-image:linear-gradient(to_left,black,transparent_70%)]" />
         <div className="relative flex flex-wrap items-center gap-5">
           <div className="relative">
-            <div className="absolute -inset-1 animate-[spin_8s_linear_infinite] rounded-full bg-[conic-gradient(from_0deg,#7c6cff,#34d399,#a497ff,#7c6cff)] opacity-80 blur-[2px]" />
+            <div className="absolute -inset-1 animate-[spin_8s_linear_infinite] rounded-full bg-[conic-gradient(from_0deg,#34d399,#fde68a,#10b981,#a3e635,#34d399)] opacity-80 blur-[2px]" />
             <div className="relative grid size-20 place-items-center rounded-full bg-ink-900 text-2xl font-semibold text-white">{initials}</div>
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-3xl font-semibold tracking-tight text-white">{user?.name}</h1>
             <p className="truncate text-sm text-zinc-400">{user?.email}</p>
             <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
-              <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-emerald-300">✓ Email verified</span>
+              <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-emerald-300"><BadgeCheck className="-mt-0.5 mr-1 inline size-3.5" aria-hidden="true" />Email verified</span>
               {since && <span className="rounded-full border border-line px-2 py-0.5 text-zinc-400">Member since {since}</span>}
-              <span className="rounded-full border border-line px-2 py-0.5 text-zinc-400">📍 Lahore, Pakistan</span>
+              <span className="rounded-full border border-line px-2 py-0.5 text-zinc-400"><MapPin className="-mt-0.5 mr-1 inline size-3.5" aria-hidden="true" />Lahore, Pakistan</span>
             </div>
           </div>
         </div>
@@ -63,10 +64,10 @@ export default function Profile() {
 
       {/* Stats */}
       <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Your stats">
-        <Stat icon="🧭" value={p?.saved_routes} label="saved routes" to="/saved" />
-        <Stat icon="🛣️" value={p ? `${p.saved_km} km` : null} label="of trips saved" to="/saved" />
-        <Stat icon="⚠️" value={p?.active_hazards} label="active hazard reports" to="/hazards" />
-        <Stat icon="❤️" value={p?.favourite_places.length} label="favourite place types" to="/preferences" />
+        <Stat icon={Bookmark} value={p?.saved_routes} label="saved routes" to="/saved" />
+        <Stat icon={Route} value={p ? `${p.saved_km} km` : null} label="of trips saved" to="/saved" />
+        <Stat icon={TriangleAlert} value={p?.active_hazards} label="active hazard reports" to="/hazards" />
+        <Stat icon={Heart} value={p?.favourite_places.length} label="favourite place types" to="/preferences" />
       </section>
 
       {p && (
@@ -87,8 +88,9 @@ export default function Profile() {
                 <p className="text-xs text-zinc-500">None chosen: the recommended route is the same as the shortest.</p>
               ) : (
                 p.favourite_places.map((k) => (
-                  <span key={k} className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs text-violet-100">
-                    {CATEGORY_ICONS[k] ?? "📍"} {labelOf(k)}
+                  <span key={k} className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs text-emerald-100">
+                    <CategoryIcon kind={k} className="-mt-0.5 mr-1 inline size-3.5" />
+                    {labelOf(k)}
                   </span>
                 ))
               )}
@@ -132,10 +134,12 @@ export default function Profile() {
   );
 }
 
-function Stat({ icon, value, label, to }) {
+function Stat({ icon: StatIcon, value, label, to }) {
   return (
     <Link to={to} className="group rounded-2xl border border-line bg-white/[0.02] p-4 transition hover:-translate-y-0.5 hover:border-white/20 hover:bg-white/[0.05]">
-      <span className="text-xl transition-transform duration-300 group-hover:scale-110 inline-block">{icon}</span>
+      <span className="grid size-10 place-items-center rounded-xl bg-accent/10 text-accent-soft transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6">
+        <StatIcon className="size-5" aria-hidden="true" />
+      </span>
       {value == null ? <span className="mt-2 block h-7 w-16 animate-pulse rounded bg-white/[0.06]" /> : <p className="mt-2 text-2xl font-semibold text-white">{value}</p>}
       <p className="text-xs text-zinc-500">{label}</p>
     </Link>

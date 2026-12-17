@@ -1,8 +1,16 @@
 // Map for the Hazard reports page: a glowing heatmap of active hazards, a pulsing marker per
 // report (colour + icon by kind), and a draggable "new report" pin set by clicking the map.
 import { useEffect, useRef, useState } from "react";
-import maplibregl, { STYLE_URL } from "../lib/maplibre.js";
+import { createRoot } from "react-dom/client";
+import maplibregl from "../lib/maplibre.js";
+import { MAP_COLORS, useTheme } from "../lib/theme.js";
 import { LAHORE_CENTER, hazardStyle, inLahore } from "../lib/trip.js";
+
+function removeMarker(m) {
+  const root = m.getElement()._iconRoot;
+  m.remove();
+  setTimeout(() => root?.unmount()); // not during React's own render
+}
 
 function markerElement(h, mine) {
   const s = hazardStyle(h.kind);
@@ -15,13 +23,16 @@ function markerElement(h, mine) {
   ring.className = "hz-ring";
   const dot = document.createElement("span");
   dot.className = "hz-dot";
-  dot.textContent = s.icon;
   el.append(ring, dot);
+  // the Lucide icon is a React component: draw it into the marker with a tiny React root
+  const root = createRoot(dot);
+  root.render(<s.icon className="tp-svg" strokeWidth={2.2} aria-hidden="true" />);
+  el._iconRoot = root;
   if (mine) el.classList.add("hz-mine");
   return el;
 }
 
-export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick, onPick, focus }) {
+function HazardMapInner({ theme, hazards, mineIds, selectedId, onSelect, pick, onPick, focus }) {
   const hostRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef(new Map()); // hazard id -> Marker (O(1) lookups when selecting)
@@ -35,7 +46,7 @@ export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick
   useEffect(() => {
     const map = new maplibregl.Map({
       container: hostRef.current,
-      style: STYLE_URL,
+      style: MAP_COLORS[theme].style,
       center: [LAHORE_CENTER.lon, LAHORE_CENTER.lat],
       zoom: 11.3,
       pitch: 50,
@@ -57,7 +68,7 @@ export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick
             "source-layer": "building",
             minzoom: 13,
             paint: {
-              "fill-extrusion-color": "#1d1b2b",
+              "fill-extrusion-color": MAP_COLORS[theme].buildings[1],
               "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
               "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
               "fill-extrusion-opacity": 0.85,
@@ -79,7 +90,7 @@ export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick
           "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.75, 16, 0.2],
           "heatmap-color": [
             "interpolate", ["linear"], ["heatmap-density"],
-            0, "rgba(0,0,0,0)", 0.2, "rgba(124,108,255,0.35)", 0.5, "rgba(249,115,22,0.55)", 1, "rgba(244,63,94,0.85)",
+            0, "rgba(0,0,0,0)", 0.2, "rgba(234,179,8,0.35)", 0.5, "rgba(249,115,22,0.55)", 1, "rgba(244,63,94,0.85)",
           ],
         },
       });
@@ -91,18 +102,18 @@ export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick
       cbRef.current.onPick?.({ lat, lon, inside: inLahore(lat, lon) });
     });
     return () => {
-      markers.forEach((m) => m.remove());
+      markers.forEach(removeMarker);
       markers.clear();
       map.remove();
     };
-  }, []);
+  }, [theme]);
 
   // Rebuild markers + heatmap when the hazard list changes. O(n) for n hazards.
   useEffect(() => {
     const map = mapRef.current;
     if (!ready) return;
     const markers = markersRef.current;
-    markers.forEach((m) => m.remove());
+    markers.forEach(removeMarker);
     markers.clear();
     for (const h of hazards) {
       const el = markerElement(h, mineIds.has(h.id));
@@ -151,4 +162,10 @@ export default function HazardMap({ hazards, mineIds, selectedId, onSelect, pick
   }, [focus]);
 
   return <div ref={hostRef} style={{ position: "absolute", inset: 0 }} />;
+}
+
+// Redraw from scratch when light/dark changes (MapLibre styles can't be swapped with our layers kept).
+export default function HazardMap(props) {
+  const theme = useTheme();
+  return <HazardMapInner key={theme} theme={theme} {...props} />;
 }

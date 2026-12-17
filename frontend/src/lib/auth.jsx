@@ -57,7 +57,7 @@ export function useAuth() {
 export function FullScreenLoader() {
   return (
     <div className="grid min-h-dvh place-items-center" role="status" aria-label="Loading">
-      <img src="/favicon.svg" alt="" className="size-12 animate-pulse drop-shadow-[0_0_24px_rgba(124,108,255,0.7)]" />
+      <img src="/favicon.svg" alt="" className="size-12 animate-pulse drop-shadow-[0_0_24px_rgb(var(--glow)/0.7)]" />
     </div>
   );
 }

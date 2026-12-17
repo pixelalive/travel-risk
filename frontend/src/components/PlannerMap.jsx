@@ -1,14 +1,15 @@
-// Tilted 3D map for the trip planner (MapLibre GL + OpenFreeMap dark style, no key needed).
+// Tilted 3D map for the trip planner (MapLibre GL + OpenFreeMap dark/positron style, no key needed).
 // Draws: A/B pins (draggable), the three routes (glowing lines), places along the chosen route, hazard reports.
 // Text from outside sources (place names) is always set with textContent, never as HTML.
 import { useEffect, useRef, useState } from "react";
-import maplibregl, { STYLE_URL } from "../lib/maplibre.js";
+import maplibregl from "../lib/maplibre.js";
+import { MAP_COLORS, useTheme } from "../lib/theme.js";
 import { HAZARD_COLOR, LAHORE_CENTER, ROUTE_KINDS } from "../lib/trip.js";
 const EMPTY = { type: "FeatureCollection", features: [] };
 
 function pinElement(letter, bg, fg) {
   const el = document.createElement("div");
-  el.className = "grid size-9 cursor-grab place-items-center rounded-full border-2 border-white/90 text-sm font-bold shadow-[0_0_0_6px_rgba(124,108,255,0.25),0_8px_20px_rgba(0,0,0,0.6)]";
+  el.className = "grid size-9 cursor-grab place-items-center rounded-full border-2 border-white/90 text-sm font-bold shadow-[0_0_0_6px_rgb(var(--glow)/0.25),0_8px_20px_rgba(0,0,0,0.6)]";
   el.style.background = bg;
   el.style.color = fg;
   el.textContent = letter;
@@ -30,12 +31,13 @@ function popupNode(title, subtitle) {
   return box;
 }
 
-export default function PlannerMap({ start, dest, onPick, onDragPin, result, selected, onSelectRoute, places, hazards, focus, fitPadding }) {
+function PlannerMapInner({ theme, start, dest, onPick, onDragPin, result, selected, onSelectRoute, places, hazards, focus, fitPadding }) {
   const hostRef = useRef(null);
   const mapRef = useRef(null);
   const pinsRef = useRef({ start: null, dest: null });
   const cb = useRef({});
   const [ready, setReady] = useState(false);
+  const C = MAP_COLORS[theme];
   useEffect(() => {
     cb.current = { onPick, onDragPin, onSelectRoute };
   }, [onPick, onDragPin, onSelectRoute]);
@@ -44,7 +46,7 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
   useEffect(() => {
     const map = new maplibregl.Map({
       container: hostRef.current,
-      style: STYLE_URL,
+      style: C.style,
       center: [LAHORE_CENTER.lon, LAHORE_CENTER.lat],
       zoom: 10.3,
       pitch: 0,
@@ -72,7 +74,7 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
           "source-layer": "building",
           minzoom: 13,
           paint: {
-            "fill-extrusion-color": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, "#1b1930", 30, "#2a2550", 80, "#3b3475"],
+            "fill-extrusion-color": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, C.buildings[0], 30, C.buildings[1], 80, C.buildings[2]],
             "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 13, 0, 14.5, ["coalesce", ["get", "render_height"], 6]],
             "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
             "fill-extrusion-opacity": 0.85,
@@ -84,7 +86,7 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
       map.addSource("routes", { type: "geojson", data: EMPTY });
       map.addSource("places", { type: "geojson", data: EMPTY });
       map.addSource("hazards", { type: "geojson", data: EMPTY });
-      const color = ["match", ["get", "kind"], ...Object.entries(ROUTE_KINDS).flatMap(([k, v]) => [k, v.color]), "#ffffff"];
+      const color = ["match", ["get", "kind"], ...Object.keys(ROUTE_KINDS).flatMap((k) => [k, C.route[k]]), "#ffffff"];
       map.addLayer({
         id: "route-glow",
         type: "line",
@@ -104,13 +106,13 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
         id: "hazard-dots",
         type: "circle",
         source: "hazards",
-        paint: { "circle-radius": 7, "circle-color": HAZARD_COLOR, "circle-stroke-width": 2, "circle-stroke-color": "#1a1206", "circle-opacity": 0.95 },
+        paint: { "circle-radius": 7, "circle-color": HAZARD_COLOR, "circle-stroke-width": 2, "circle-stroke-color": C.casing, "circle-opacity": 0.95 },
       });
       map.addLayer({
         id: "place-dots",
         type: "circle",
         source: "places",
-        paint: { "circle-radius": 6, "circle-color": "#c4bbff", "circle-stroke-width": 3, "circle-stroke-color": "rgba(124,108,255,0.45)" },
+        paint: { "circle-radius": 6, "circle-color": C.placeFill, "circle-stroke-width": 3, "circle-stroke-color": C.placeRing },
       });
 
       for (const layer of ["route-hit", "place-dots", "hazard-dots"]) {
@@ -141,15 +143,15 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
       mapRef.current = null;
       pinsRef.current = { start: null, dest: null };
     };
-  }, []);
+  }, [C]);
 
   // A / B pins
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     for (const [which, point, letter, bg, fg] of [
-      ["start", start, "A", "#7c6cff", "#fff"],
-      ["dest", dest, "B", "#ffffff", "#0c0c11"],
+      ["start", start, "A", C.accent, theme === "dark" ? "#03140d" : "#ffffff"],
+      ["dest", dest, "B", ...C.pinB],
     ]) {
       let pin = pinsRef.current[which];
       if (!point) {
@@ -168,7 +170,7 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
         pin.setLngLat([point.lon, point.lat]);
       }
     }
-  }, [start, dest]);
+  }, [start, dest, C, theme]);
 
   // routes
   useEffect(() => {
@@ -233,4 +235,10 @@ export default function PlannerMap({ start, dest, onPick, onDragPin, result, sel
   // Inline style on purpose: maplibre-gl.css sets .maplibregl-map { position: relative }, which beats
   // Tailwind's layered "absolute" class and would leave the map 0 px tall.
   return <div ref={hostRef} style={{ position: "absolute", inset: 0 }} aria-label="Trip map. Click to set the start and destination." />;
+}
+
+// Redraw from scratch when light/dark changes (MapLibre styles can't be swapped with our layers kept).
+export default function PlannerMap(props) {
+  const theme = useTheme();
+  return <PlannerMapInner key={theme} theme={theme} {...props} />;
 }

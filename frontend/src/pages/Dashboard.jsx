@@ -37,7 +37,7 @@ export default function Dashboard() {
         <button
           type="button"
           onClick={() => (globe.current ? globe.current.flyToLahore() : enter())}
-          className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white shadow-[0_8px_30px_-6px_rgba(124,108,255,0.8)] transition hover:bg-[#8b7dff]"
+          className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-on-accent shadow-[0_8px_30px_-6px_rgb(var(--glow)/0.8)] transition hover:bg-accent-hover"
         >
           <Icon name="route" className="size-4" /> Plan a trip in Lahore
         </button>

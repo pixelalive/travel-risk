@@ -1,9 +1,10 @@
 // Default "places you like" for the recommended route (saved per user).
 // Shows the most chosen places across all users first, then every place type by group.
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button } from "../components/ui.jsx";
+import { Check, TrendingUp } from "lucide-react";
+import { Alert, Button, CategoryIcon } from "../components/ui.jsx";
 import { api } from "../lib/api.js";
-import { CATEGORY_ICONS, FALLBACK_CATEGORIES } from "../lib/trip.js";
+import { FALLBACK_CATEGORIES } from "../lib/trip.js";
 
 const TOP_N = 4;
 
@@ -68,7 +69,9 @@ export default function Preferences() {
       {popular.length > 0 && (
         <section className="mt-8 rounded-3xl border border-line bg-gradient-to-br from-accent/10 via-transparent to-transparent p-5">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="font-semibold text-white">🔥 Most chosen</h2>
+            <h2 className="flex items-center gap-2 font-semibold text-white">
+              <TrendingUp className="size-4 text-accent-soft" aria-hidden="true" /> Most chosen
+            </h2>
             <p className="text-xs text-zinc-500">by TripPlanner users</p>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -84,10 +87,12 @@ export default function Preferences() {
                 >
                   <div className="flex items-center gap-3">
                     <span className="text-xs font-semibold text-zinc-500">#{i + 1}</span>
-                    <span className="text-xl">{CATEGORY_ICONS[c.key] ?? "📍"}</span>
+                    <span className="grid size-9 place-items-center rounded-xl bg-accent/10 text-accent-soft">
+                      <CategoryIcon kind={c.key} className="size-[18px]" />
+                    </span>
                     <span className="flex-1 text-sm font-medium text-white">{c.label}</span>
                     <span className="text-xs text-zinc-400">{c.share}%</span>
-                    <span className={`grid size-5 place-items-center rounded-full text-[11px] ${on ? "bg-accent text-white" : "border border-white/20"}`}>{on ? "✓" : ""}</span>
+                    <span className={`grid size-5 place-items-center rounded-full text-[11px] ${on ? "bg-accent text-on-accent" : "border border-white/20"}`}>{on && <Check className="size-3" strokeWidth={3} />}</span>
                   </div>
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                     <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent-soft transition-all duration-700" style={{ width: `${Math.max(4, c.share)}%` }} />
@@ -115,12 +120,14 @@ export default function Preferences() {
                   aria-pressed={on}
                   onClick={() => toggle(c.key)}
                   className={`group relative flex flex-col items-start gap-3 rounded-2xl border p-4 text-left transition duration-300 hover:-translate-y-0.5 ${
-                    on ? "border-accent/60 bg-accent/10 shadow-[0_10px_40px_-16px_rgba(124,108,255,0.9)]" : "border-line bg-white/[0.02] hover:bg-white/[0.05]"
+                    on ? "border-accent/60 bg-accent/10 shadow-[0_10px_40px_-16px_rgb(var(--glow)/0.9)]" : "border-line bg-white/[0.02] hover:bg-white/[0.05]"
                   }`}
                 >
-                  <span className="text-2xl transition-transform duration-300 group-hover:scale-110">{CATEGORY_ICONS[c.key] ?? "📍"}</span>
+                  <span className="grid size-11 place-items-center rounded-2xl bg-accent/10 text-accent-soft transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6">
+                    <CategoryIcon kind={c.key} className="size-5" />
+                  </span>
                   <span className="text-sm font-medium text-white">{c.label}</span>
-                  <span className={`absolute right-3 top-3 grid size-5 place-items-center rounded-full text-[11px] ${on ? "bg-accent text-white" : "border border-white/20"}`}>{on ? "✓" : ""}</span>
+                  <span className={`absolute right-3 top-3 grid size-5 place-items-center rounded-full text-[11px] ${on ? "bg-accent text-on-accent" : "border border-white/20"}`}>{on && <Check className="size-3" strokeWidth={3} />}</span>
                 </button>
               );
             })}

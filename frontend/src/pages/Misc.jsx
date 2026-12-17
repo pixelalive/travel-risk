@@ -20,7 +20,7 @@ export function Home() {
               Pick the shortest route, the safest one around accidents, floods, smog and bad weather, or a recommended route that passes places you love.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/signup" className="rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white shadow-[0_8px_30px_-6px_rgba(124,108,255,0.8)] hover:bg-[#8b7dff]">
+              <Link to="/signup" className="rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-on-accent shadow-[0_8px_30px_-6px_rgb(var(--glow)/0.8)] hover:bg-accent-hover">
                 Get started free
               </Link>
               <Link to="/login" className="rounded-full border border-line bg-white/[0.03] px-5 py-2.5 text-sm text-zinc-200 hover:bg-white/[0.07]">
@@ -52,7 +52,7 @@ export function NotFound() {
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-24 text-center">
         <p className="text-7xl font-bold tracking-tighter text-white/10">404</p>
         <h1 className="mt-2 text-xl font-semibold text-white">This page went off the map</h1>
-        <Link to="/" className="mt-6 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white hover:bg-[#8b7dff]">
+        <Link to="/" className="mt-6 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-on-accent hover:bg-accent-hover">
           Back home
         </Link>
       </div>

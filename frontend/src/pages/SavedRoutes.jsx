@@ -32,7 +32,7 @@ function RouteCard({ route, active, onHover, onShow, onDelete, cardRef }) {
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(route.id)}
       className={`group relative overflow-hidden rounded-2xl border bg-ink-900/70 p-5 backdrop-blur transition duration-300 [transform-style:preserve-3d] hover:-translate-y-1 ${
-        active ? "border-white/20 shadow-[0_18px_50px_-18px_rgba(124,108,255,0.8)]" : "border-line hover:border-white/15"
+        active ? "border-white/20 shadow-[0_18px_50px_-18px_rgb(var(--glow)/0.8)]" : "border-line hover:border-white/15"
       }`}
     >
       {/* soft colour wash in the route's colour */}
@@ -50,7 +50,7 @@ function RouteCard({ route, active, onHover, onShow, onDelete, cardRef }) {
       {/* A → B timeline */}
       <div className="relative mt-3 space-y-1.5 text-xs text-zinc-400">
         <p className="flex items-center gap-2">
-          <span className="grid size-4 place-items-center rounded-full bg-accent text-[9px] font-bold text-white">A</span>
+          <span className="grid size-4 place-items-center rounded-full bg-accent text-[9px] font-bold text-on-accent">A</span>
           <span className="truncate">{from}</span>
         </p>
         <p className="flex items-center gap-2">
@@ -75,7 +75,7 @@ function RouteCard({ route, active, onHover, onShow, onDelete, cardRef }) {
         <button
           type="button"
           onClick={() => onShow(route)}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white shadow-[0_8px_24px_-10px_rgba(124,108,255,0.9)] transition hover:bg-[#8b7dff]"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-on-accent shadow-[0_8px_24px_-10px_rgb(var(--glow)/0.9)] transition hover:bg-accent-hover"
         >
           <Icon name="route" className="size-4" /> Show on map
         </button>
@@ -215,7 +215,7 @@ export default function SavedRoutes() {
           </span>
           <h2 className="relative mt-5 text-lg font-semibold text-white">No saved routes yet</h2>
           <p className="relative mx-auto mt-2 max-w-sm text-sm text-zinc-400">Plan a trip, pick the route you like, and press Save. It will show up here.</p>
-          <Link to="/planner" className="relative mt-6 inline-flex rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white hover:bg-[#8b7dff]">
+          <Link to="/planner" className="relative mt-6 inline-flex rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-on-accent hover:bg-accent-hover">
             Plan a trip
           </Link>
         </div>
