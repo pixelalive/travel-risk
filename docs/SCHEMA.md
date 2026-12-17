@@ -82,7 +82,7 @@ If `SMTP_USER` or `SMTP_PASS` is empty, the server runs in DEV MODE: OTPs are pr
 - `SavedRouteIn {name: str (<=200), mode: str, strategy: str, start_lat/dest_lat: float (-90..90), start_lon/dest_lon: float (-180..180), distance_m: float (0..1e6), exposure_score: float (>=0)}`
 
 ## Auth
-JWT (HS256 only), payload `{sub: "<user id>", ver: token_version, iss: "travelrisk", iat, exp: now + 12h}`. All of exp/iat/sub/iss are required. Sent as `Authorization: Bearer <token>`. A token is rejected if the user is gone, unverified, or `ver` != `users.token_version`.
+JWT (HS256 only), payload `{sub: "<user id>", ver: token_version, iss: "tripplanner", iat, exp: now + 12h}`. All of exp/iat/sub/iss are required. Sent as `Authorization: Bearer <token>`. A token is rejected if the user is gone, unverified, or `ver` != `users.token_version`.
 
 Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5 code emails per address per hour, 60 s between codes, 5 tries per code, 5 wrong passwords -> 15 min lock. Responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*`.
 

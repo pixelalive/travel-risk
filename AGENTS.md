@@ -1,4 +1,4 @@
-# AGENTS.md: TravelRisk
+# AGENTS.md: TripPlanner
 
 ## Read first, update after
 - Before ANY change, read `docs/PROGRESS.md` and `docs/SCHEMA.md`. Skim `docs/DECISIONS.md` so you don't re-suggest rejected options.
@@ -7,7 +7,7 @@
 - Anything marked `[VERIFY IN CODEBASE]` was NOT confirmed. Check the real files first.
 
 ## Project
-TravelRisk: a web app to plan routes using live weather and air quality. It is a university DSA semester project due end of December 2026. Language and topic were open, but it must be a scalable, full application. See `docs/PRD.md`.
+TripPlanner: a web app to plan routes using live weather and air quality. It is a university DSA semester project due end of December 2026. Language and topic were open, but it must be a scalable, full application. See `docs/PRD.md`.
 
 ## Stack (details in `docs/TECH_STACK.md`)
 Python 3.12 + FastAPI + SQLite (backend), React + Vite (frontend), JWT auth with email OTP.
@@ -15,9 +15,9 @@ Python 3.12 + FastAPI + SQLite (backend), React + Vite (frontend), JWT auth with
 ## Environment
 - Fedora Linux, zsh with Starship prompt, VSCodium (native RPM install).
 - `ls` is aliased to a tool that errors on paths (`--icons` error). Use `command ls`.
-- Project venv: `travel-risk/venv` (Python 3.12). The system Python is 3.14. NEVER use it for this project.
-- Backend (venv active, from `travel-risk/backend`): `uvicorn main:app --reload`
-- Frontend (from `travel-risk/frontend`): `npm run dev` -> http://localhost:5173
+- Project venv: `trip-planner/venv` (Python 3.12). The system Python is 3.14. NEVER use it for this project.
+- Backend (venv active, from `trip-planner/backend`): `uvicorn main:app --reload`
+- Frontend (from `trip-planner/frontend`): `npm run dev` -> http://localhost:5173
 - Never run `python main.py` directly. Uvicorn does not auto-reload on `.env` changes, so restart it.
 
 ## Strict rules

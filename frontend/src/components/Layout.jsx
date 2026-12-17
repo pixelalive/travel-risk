@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth.jsx";
 
-// TravelRisk logo mark: a route curving from a start dot (A) to a destination pin (B),
+// TripPlanner logo mark: a route curving from a start dot (A) to a destination pin (B),
 // with a faint orbit ring for the globe. Same drawing as public/favicon.svg.
 export function LogoMark({ className = "size-8" }) {
   const id = useId();
@@ -28,10 +28,10 @@ export function LogoMark({ className = "size-8" }) {
 
 export function Logo({ to = "/" }) {
   return (
-    <Link to={to} className="group flex items-center gap-2.5 font-semibold tracking-tight text-white" aria-label="TravelRisk home">
+    <Link to={to} className="group flex items-center gap-2.5 font-semibold tracking-tight text-white" aria-label="TripPlanner home">
       <LogoMark className="size-8 drop-shadow-[0_0_14px_rgba(124,108,255,0.55)] transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105" />
       <span className="text-[17px]">
-        Travel<span className="text-accent-soft">Risk</span>
+        Trip<span className="text-accent-soft">Planner</span>
       </span>
     </Link>
   );
@@ -168,7 +168,7 @@ export function Footer({ loggedIn }) {
       <div className="relative z-10 mx-auto grid max-w-6xl gap-8 px-6 pb-4 pt-12 sm:grid-cols-2 md:grid-cols-[2fr_1fr_1fr_1fr]">
         <div>
           <Logo to={loggedIn ? "/dashboard" : "/"} />
-          <p className="mt-3 max-w-xs text-xs text-zinc-500">© 2026 TravelRisk. A DSA semester project. Routes are a guide only; always follow local traffic rules.</p>
+          <p className="mt-3 max-w-xs text-xs text-zinc-500">© 2026 TripPlanner. A DSA semester project. Routes are a guide only; always follow local traffic rules.</p>
         </div>
         {cols.map(([title, links]) => (
           <div key={title}>
@@ -197,8 +197,8 @@ export function Footer({ loggedIn }) {
           </ul>
         </div>
       </div>
-      <p aria-hidden="true" className="pointer-events-none select-none text-center text-[19vw] font-bold leading-[0.8] tracking-tighter text-white/[0.035]">
-        TravelRisk
+      <p aria-hidden="true" className="pointer-events-none select-none overflow-hidden whitespace-nowrap text-center text-[15vw] font-bold leading-[0.8] tracking-tighter text-white/[0.035]">
+        TripPlanner
       </p>
     </footer>
   );

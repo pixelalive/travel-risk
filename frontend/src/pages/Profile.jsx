@@ -1,4 +1,4 @@
-// Profile: who you are, what you've done in TravelRisk, and account settings
+// Profile: who you are, what you've done in TripPlanner, and account settings
 // (change name, change password, log out everywhere, delete account).
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";

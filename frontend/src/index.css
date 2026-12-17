@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* TravelRisk design tokens: near-black surfaces, white text, violet accent glow. */
+/* TripPlanner design tokens: near-black surfaces, white text, violet accent glow. */
 @theme {
   --color-ink-950: #07070a;
   --color-ink-900: #0c0c11;

@@ -55,7 +55,7 @@ EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASS)
 
 # ---------- Auth security settings ----------
 TOKEN_HOURS = 12
-JWT_ISSUER = "travelrisk"
+JWT_ISSUER = "tripplanner"
 OTP_TTL_SECONDS = 600             # a code works for 10 minutes
 OTP_MAX_ATTEMPTS = 5              # wrong guesses before the code is destroyed
 OTP_RESEND_COOLDOWN = 60          # seconds between two code emails
@@ -270,19 +270,19 @@ def limit_ip(request: Request) -> None:
 
 OTP_PURPOSES = {
     # purpose: (email subject, what the email says the code is for)
-    "verify": ("Your TravelRisk verification code", "verification code"),
-    "reset": ("Your TravelRisk password reset code", "password reset code"),
+    "verify": ("Your TripPlanner verification code", "verification code"),
+    "reset": ("Your TripPlanner password reset code", "password reset code"),
 }
 # Wording per purpose: (heading, intro line, "if this wasn't you" line)
 OTP_COPY = {
     "verify": (
         "Confirm your email address",
-        "Welcome to TravelRisk! Use this code to finish creating your account.",
-        "If you didn't sign up for TravelRisk, you can safely ignore this email. No account will be created.",
+        "Welcome to TripPlanner! Use this code to finish creating your account.",
+        "If you didn't sign up for TripPlanner, you can safely ignore this email. No account will be created.",
     ),
     "reset": (
         "Reset your password",
-        "We received a request to reset the password for your TravelRisk account. Use this code to choose a new one.",
+        "We received a request to reset the password for your TripPlanner account. Use this code to choose a new one.",
         "If you didn't ask to reset your password, you can ignore this email. Your password will not change.",
     ),
 }
@@ -317,17 +317,17 @@ def build_otp_email(to: str, code: str, purpose: str = "verify", name: str = "")
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"TravelRisk <{SMTP_USER}>"
+    msg["From"] = f"TripPlanner <{SMTP_USER}>"
     msg["To"] = to
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain="travelrisk.local")
+    msg["Message-ID"] = make_msgid(domain="tripplanner.local")
     msg.set_content(
         f"{hello}\n\n{intro}\n\n"
         f"Your {what}: {code}\n\n"
         f"This code expires in {minutes} minutes and can only be used once.\n"
-        "Never share it with anyone. TravelRisk will never ask you for it.\n\n"
+        "Never share it with anyone. TripPlanner will never ask you for it.\n\n"
         f"{not_you}\n\n"
-        "TravelRisk - safer, smarter trips around Lahore\n"
+        "TripPlanner - safer, smarter trips around Lahore\n"
     )
     spaced = " ".join(code)  # easier to read: 4 8 2 9 1 3
     html_doc = f"""\
@@ -342,7 +342,7 @@ def build_otp_email(to: str, code: str, purpose: str = "verify", name: str = "")
   <tr><td style="background:#0c0c11;padding:22px 28px;">
     <table role="presentation" cellpadding="0" cellspacing="0"><tr>
       <td style="width:30px;height:30px;border-radius:9px;background:#7c6cff;text-align:center;vertical-align:middle;color:#ffffff;font-weight:700;font-size:15px;">T</td>
-      <td style="padding-left:10px;color:#ffffff;font-size:17px;font-weight:600;letter-spacing:-0.2px;">Travel<span style="color:#a497ff;">Risk</span></td>
+      <td style="padding-left:10px;color:#ffffff;font-size:17px;font-weight:600;letter-spacing:-0.2px;">Trip<span style="color:#a497ff;">Planner</span></td>
     </tr></table>
   </td></tr>
   <tr><td style="padding:32px 28px 8px;">
@@ -356,12 +356,12 @@ def build_otp_email(to: str, code: str, purpose: str = "verify", name: str = "")
       <div style="font-size:13px;color:#6b6880;margin-top:10px;">Expires in {minutes} minutes &middot; single use</div>
     </td></tr></table>
     <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6880;">
-      <strong style="color:#3d3b52;">Keep this code private.</strong> TravelRisk staff will never ask you for it.</p>
+      <strong style="color:#3d3b52;">Keep this code private.</strong> TripPlanner staff will never ask you for it.</p>
     <p style="margin:12px 0 28px;font-size:13px;line-height:1.6;color:#6b6880;">{html.escape(not_you)}</p>
   </td></tr>
   <tr><td style="border-top:1px solid #eeecf6;padding:18px 28px;font-size:12px;line-height:1.6;color:#8d8aa3;">
-    TravelRisk &middot; Safer, smarter trips around Lahore, Pakistan<br>
-    You received this email because this address was entered on TravelRisk.
+    TripPlanner &middot; Safer, smarter trips around Lahore, Pakistan<br>
+    You received this email because this address was entered on TripPlanner.
   </td></tr>
 </table>
 </td></tr></table>

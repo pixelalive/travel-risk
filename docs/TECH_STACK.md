@@ -5,7 +5,7 @@
 - Editor: VSCodium, native RPM install (Flatpak version abandoned)
 - Python 3.12.16 in venv; system Python 3.14.10 (do not use)
 - Node v22.23.1, npm (via dnf); Podman installed (for later containers)
-- Git + SSH key; GitHub repo `pixelalive/travel-risk`
+- Git + SSH key; GitHub repo `pixelalive/trip-planner`
 
 ## Backend (`backend/`)
 | Item | Detail |
@@ -32,7 +32,7 @@
 
 ## Folder structure
 ```
-travel-risk/
+trip-planner/
   AGENTS.md
   docs/                  (PRD, TECH_STACK, SCHEMA, PROGRESS, DECISIONS)
   backend/

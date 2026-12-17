@@ -37,7 +37,7 @@ export default function App() {
   const { pathname } = useLocation();
   const { user } = useAuth();
   useEffect(() => {
-    document.title = `${TITLES[pathname] ?? "Not found"} · TravelRisk`;
+    document.title = `${TITLES[pathname] ?? "Not found"} · TripPlanner`;
     window.scrollTo(0, 0);
   }, [pathname]);
 

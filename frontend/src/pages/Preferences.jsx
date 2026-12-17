@@ -69,7 +69,7 @@ export default function Preferences() {
         <section className="mt-8 rounded-3xl border border-line bg-gradient-to-br from-accent/10 via-transparent to-transparent p-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="font-semibold text-white">🔥 Most chosen</h2>
-            <p className="text-xs text-zinc-500">by TravelRisk users</p>
+            <p className="text-xs text-zinc-500">by TripPlanner users</p>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {popular.map((c, i) => {

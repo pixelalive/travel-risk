@@ -1,4 +1,4 @@
-# PRD: TravelRisk
+# PRD: TripPlanner
 
 ## Goal
 **Redefined 2026-12-17 (rebuild, see `DECISIONS.md`):** a trip planner for Lahore with three routes: shortest, shortest + safest (avoids hazard reports, bad weather, poor air, risky roads), and recommended (passes near places the user likes). The dashboard after login shows a spinning 3D globe; only Lahore, Pakistan is available for now. The sections below describe the OLD app and will be rewritten.

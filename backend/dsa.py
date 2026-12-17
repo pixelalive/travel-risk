@@ -1,4 +1,4 @@
-"""Custom DSA implementations for TravelRisk: Binary Min-Heap, A*, LRU Cache, and a sliding-window rate limiter."""
+"""Custom DSA implementations for TripPlanner: Binary Min-Heap, A*, LRU Cache, and a sliding-window rate limiter."""
 
 import math
 import threading

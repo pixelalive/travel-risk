@@ -49,7 +49,7 @@ def build(city: str, mode: str) -> None:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Pre-download city road graphs for TravelRisk.")
+    p = argparse.ArgumentParser(description="Pre-download city road graphs for TripPlanner.")
     p.add_argument("--city", default="lahore", choices=sorted(CITY_AREAS))
     p.add_argument("--modes", nargs="+", default=["drive", "walk"], choices=["drive", "walk"])
     p.add_argument("--overpass-url", help="Other Overpass server, e.g. https://overpass-api.de/api (the default)")
