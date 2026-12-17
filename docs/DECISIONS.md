@@ -55,6 +55,8 @@
 - **OTP email as HTML + plain text**, inline styles and tables only (many email apps strip `<style>` and modern CSS); no email template library added. The name is escaped with `html.escape`.
 - **Logo is an inline SVG** (no image files or icon library): the same drawing in `LogoMark` and `public/favicon.svg`.
 - **Hazard markers are DOM markers, not a symbol layer**, so emoji icons and the CSS pulse work without a glyph/sprite server; fine for the at most 200 reports shown.
+- **Profile account actions need the current password** (change password, delete account) and share login's 5-try lock, so a stolen open session can't take over or wipe the account. Changing the password bumps `token_version` (other devices logged out) and returns a new token for this device. Email changes are not offered (would need a new OTP flow; out of scope for the deadline).
+- **Delete account is a hard delete** of the user and all their rows in one transaction (no soft delete or recovery period).
 - **Not chosen: Google Maps Platform** (Maps JavaScript API + Places API (New)). It needs a billing card, which the user did not want to add. Its terms (3.2.3(e), Places B.15.2) also forbid showing Places data on a non-Google map, and Google routes would have replaced our own A*.
 
 ## Rejected or avoided (do not re-suggest)

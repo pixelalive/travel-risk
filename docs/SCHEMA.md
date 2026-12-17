@@ -108,6 +108,10 @@ Limits: 30 auth requests per IP per 5 min (`SlidingWindowLimiter`, in memory), 5
 | GET `/routes` | Bearer | none | list of saved routes (max 20, newest first) | 401 |
 | POST `/routes` | Bearer | SavedRouteIn | saved route object | 400 invalid mode/strategy, 401 |
 | DELETE `/routes/{route_id}` | Bearer | path `route_id` | `{ok: true}` | 401, 404 not found |
+| GET `/profile` | Bearer | none | `{id, name, email, member_since, saved_routes, saved_by_type: {shortest, safest, recommended}, saved_km, active_hazards, favourite_places}` (old `healthiest` counts as safest) | 401 |
+| PUT `/profile` | Bearer | `{name}` (1-80 chars, spaces tidied) | the updated user | 400 blank, 401 |
+| POST `/change-password` | Bearer (+ IP limit, 5 wrong tries lock 15 min) | `{current_password, new_password}` | `{token}`; every other token stops working | 400 wrong current / rules / same as old, 401, 429 |
+| DELETE `/account` | Bearer (+ same limits) | `{password}` | `{ok: true}`; deletes the user + their saved routes, hazard reports, preferences | 400 wrong password, 401, 429 |
 | GET `/hazard-types` | no | none | `[{kind, label, penalty, hours}]` | none |
 | GET `/hazards?lat&lon&radius_km` | no | point + `radius_km` (default 5, max 20) | unexpired reports, nearest first, max 200: `[{id, kind, label, note, lat, lon, created_at, expires_at, distance_m}]` | 422 bad params |
 | GET `/hazards/mine` | Bearer | none | the user's unexpired reports (max 50, newest first) | 401 |
@@ -135,4 +139,4 @@ Route costs (`compute_routes` in `main.py`):
 Allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`. Methods: GET, POST, PUT, DELETE.
 
 ## Frontend routes
-`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner` (also accepts router state `{trip: {start, dest, strategy}}` from `/saved` and searches automatically), `/saved`, `/hazards`, `/preferences`, and placeholder `/profile`; unknown paths show a 404 page.
+`/` Home (logged-in users go to `/dashboard`), `/signup`, `/verify?email=...`, `/login`, `/forgot` (guests only); logged in only: `/dashboard` (globe), `/planner` (also accepts router state `{trip: {start, dest, strategy}}` from `/saved` and searches automatically), `/saved`, `/hazards`, `/preferences`, `/profile`; unknown paths show a 404 page.

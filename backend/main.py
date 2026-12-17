@@ -221,6 +221,19 @@ class ResetPasswordIn(BaseModel):
     new_password: str = Field(max_length=200)
 
 
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(max_length=200)
+
+
+class DeleteAccountIn(BaseModel):
+    password: str = Field(max_length=200)
+
+
 class HazardIn(BaseModel):
     kind: str = Field(max_length=30)
     lat: float = Field(ge=-90, le=90)
@@ -623,6 +636,101 @@ def logout(user=Depends(current_user)):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return user
+
+
+# ---------- Profile ----------
+def check_current_password(conn, user_id: int, password: str, request: Request):
+    """Re-check the password before risky account changes. Uses the same lockout as login:
+    LOGIN_MAX_FAILS wrong tries lock the account for LOGIN_LOCK_SECONDS."""
+    limit_ip(request)
+    u = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    now = time.time()
+    if u["locked_until"] and now < u["locked_until"]:
+        mins = math.ceil((u["locked_until"] - now) / 60)
+        raise HTTPException(429, f"Too many wrong passwords. Try again in {mins} minute(s).")
+    try:
+        ok = bcrypt.checkpw(password.encode()[:PASSWORD_MAX_BYTES], u["password_hash"].encode())
+    except ValueError:  # unreadable stored hash: treat as a wrong password, never crash
+        ok = False
+    if not ok:
+        fails = u["failed_logins"] + 1
+        if fails >= LOGIN_MAX_FAILS:
+            conn.execute("UPDATE users SET failed_logins=0, locked_until=? WHERE id=?", (now + LOGIN_LOCK_SECONDS, u["id"]))
+        else:
+            conn.execute("UPDATE users SET failed_logins=? WHERE id=?", (fails, u["id"]))
+        conn.commit()
+        raise HTTPException(400, "Your current password is not correct")
+    conn.execute("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?", (u["id"],))
+    return u
+
+
+@app.get("/api/profile")
+def get_profile(user=Depends(current_user)):
+    """Account details + simple stats, all from a few indexed COUNT/SUM queries."""
+    with get_db() as conn:
+        u = conn.execute("SELECT created_at FROM users WHERE id=?", (user["id"],)).fetchone()
+        rows = conn.execute(
+            """SELECT strategy, COUNT(*) AS n, COALESCE(SUM(distance_m), 0) AS m
+               FROM saved_routes WHERE user_id=? GROUP BY strategy""",
+            (user["id"],),
+        ).fetchall()
+        active = conn.execute(
+            "SELECT COUNT(*) FROM hazard_reports WHERE user_id=? AND expires_at > ?", (user["id"], time.time())
+        ).fetchone()[0]
+        pref = conn.execute("SELECT categories FROM user_preferences WHERE user_id=?", (user["id"],)).fetchone()
+    by_type = {"shortest": 0, "safest": 0, "recommended": 0}
+    for r in rows:
+        key = "safest" if r["strategy"] == "healthiest" else r["strategy"]
+        if key in by_type:
+            by_type[key] += r["n"]
+    return {
+        **user,
+        "member_since": u["created_at"],
+        "saved_routes": sum(r["n"] for r in rows),
+        "saved_by_type": by_type,
+        "saved_km": round(sum(r["m"] for r in rows) / 1000, 1),
+        "active_hazards": active,
+        "favourite_places": placesmod.clean_categories(pref["categories"].split(",")) if pref else placesmod.DEFAULT_PREFERENCES,
+    }
+
+
+@app.put("/api/profile")
+def update_profile(d: ProfileIn, user=Depends(current_user)):
+    name = " ".join(d.name.split())  # trim and collapse spaces
+    if not name:
+        raise HTTPException(400, "Please enter your name")
+    with get_db() as conn:
+        conn.execute("UPDATE users SET name=? WHERE id=?", (name, user["id"]))
+        conn.commit()
+    return {**user, "name": name}
+
+
+@app.post("/api/change-password")
+def change_password(d: ChangePasswordIn, request: Request, user=Depends(current_user)):
+    """Needs the current password. Logs out every other device (token_version + 1)
+    and returns a fresh token for this one."""
+    check_password_rules(d.new_password, user["email"])
+    if d.new_password == d.current_password:
+        raise HTTPException(400, "The new password must be different from the current one")
+    with get_db() as conn:
+        check_current_password(conn, user["id"], d.current_password, request)
+        pw = bcrypt.hashpw(d.new_password.encode(), bcrypt.gensalt()).decode()
+        conn.execute("UPDATE users SET password_hash=?, token_version = token_version + 1 WHERE id=?", (pw, user["id"]))
+        conn.commit()
+        u = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+    return {"token": make_token(u)}
+
+
+@app.delete("/api/account")
+def delete_account(d: DeleteAccountIn, request: Request, user=Depends(current_user)):
+    """Permanently delete the user and everything they own (one transaction)."""
+    with get_db() as conn:
+        check_current_password(conn, user["id"], d.password, request)
+        for table in ("saved_routes", "hazard_reports", "user_preferences"):  # fixed names, not user input
+            conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user["id"],))
+        conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        conn.commit()
+    return {"ok": True}
 
 
 # ---------- Weather and air quality ----------

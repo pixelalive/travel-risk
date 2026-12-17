@@ -36,7 +36,17 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, loading, signIn, signOut }), [user, loading, signIn, signOut]);
+  // After the profile page changes the name, or after the account is deleted (token already invalid).
+  const updateUser = useCallback((u) => setUser(u), []);
+  const forgetSession = useCallback(() => {
+    localStorage.removeItem("token");
+    setUser(null);
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, loading, signIn, signOut, updateUser, forgetSession }),
+    [user, loading, signIn, signOut, updateUser, forgetSession],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

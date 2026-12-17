@@ -8,8 +8,9 @@ import Dashboard from "./pages/Dashboard.jsx";
 import Hazards from "./pages/Hazards.jsx";
 import Planner from "./pages/Planner.jsx";
 import Preferences from "./pages/Preferences.jsx";
+import Profile from "./pages/Profile.jsx";
 import SavedRoutes from "./pages/SavedRoutes.jsx";
-import { ComingNext, Home, NotFound } from "./pages/Misc.jsx";
+import { Home, NotFound } from "./pages/Misc.jsx";
 
 const TITLES = {
   "/": "Home",
@@ -52,7 +53,7 @@ export default function App() {
       <Route path="/saved" element={app(<SavedRoutes />)} />
       <Route path="/hazards" element={app(<Hazards />)} />
       <Route path="/preferences" element={app(<Preferences />)} />
-      <Route path="/profile" element={app(<ComingNext title="Profile" />)} />
+      <Route path="/profile" element={app(<Profile />)} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
